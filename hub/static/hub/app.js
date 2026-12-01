@@ -314,7 +314,7 @@ function clearHint(){
   dropHint=null;
 }
 function endDrag(){
-  clearTimeout(holdTimer);clearHint();
+  clearTimeout(holdTimer);pressedCard=null;clearHint();
   dragged?.classList.remove("dragging");dragged=null;touchDrag=null;
 }
 function locateDrop(node,x,y){
@@ -337,11 +337,11 @@ function finishDrop(){
   const target=dropHint,id=dragged?.dataset.game;
   endDrag();if(target&&id)moveCard(id,target);
 }
-let controlStart=false;
-document.addEventListener("pointerdown",e=>{controlStart=!!e.target.closest(controls);});
+let pressedCard=null;
+document.addEventListener("pointerdown",e=>{pressedCard=e.target.closest(controls)?null:e.target.closest("[data-game]");});
 document.addEventListener("dragstart",e=>{
-  const card=e.target.closest("[data-game]");
-  if(!owner()||!card||controlStart){e.preventDefault();return;}
+  const card=pressedCard;
+  if(!owner()||!card?.isConnected){e.preventDefault();return;}
   dragged=card;card.classList.add("dragging");e.dataTransfer.effectAllowed="move";
   e.dataTransfer.setData("text/plain",card.dataset.game);
 });

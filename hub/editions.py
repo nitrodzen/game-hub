@@ -73,12 +73,33 @@ def release_label(raw):
     return year if raw["precision"] >= 9 else ""
 
 
+def steam_item(app_id, title):
+    key = "steam-item:" + app_id
+    rows = cache.get(key)
+    if rows is None:
+        rows = wiki(action="query", list="search", srsearch="haswbstatement:P1733="+app_id,
+                    srnamespace=0, srlimit=5, srprop="")["query"]["search"]
+        cache.set(key, rows, 86400)
+    ids = [r["title"] for r in rows if re.fullmatch(r"Q[1-9]\d*",r["title"])]
+    if len(ids) == 1:
+        return ids[0]
+    if ids:
+        items = wiki(action="wbgetentities", ids="|".join(ids), props="labels", languages="en")["entities"]
+        exact = [i for i in ids if norm(items[i].get("labels",{}).get("en",{}).get("value","")) == norm(title)]
+        if len(exact) == 1:
+            return exact[0]
+    return None
+
+
 def metadata(title, source=""):
     if is_gta(title) or source=="wiki:Q23648408":
         return GTA
+    qid = None
+    if re.fullmatch(r"steam:[1-9]\d{0,9}",source):
+        qid = steam_item(source[5:],title)
     if re.fullmatch(r"wiki:Q[1-9]\d{0,12}", source):
         qid = source[5:]
-    else:
+    if not qid:
         matches = [r for r in candidates(title) if norm(title) in
                    {norm(r["label"]), norm(r.get("match",{}).get("text",""))}]
         if len(matches) != 1:
@@ -113,6 +134,10 @@ def metadata(title, source=""):
                 editions[platform] = min(entry, editions.get(platform,entry))
     info = {"platforms":[names[i] for i in ids if i in names], "releases":{p:v[1] for p,v in editions.items()},
             "first_release":min(dates)[1] if dates else "", "source":"Wikidata", "qid":qid}
+    if qid == "Q4267401":
+        # https://www.thewitcher.com/us/en/news/46916/the-witcher-3-wild-hunt-next-gen-update-global-release-timings
+        info["releases"].update({"PS5":"14.12.2022", "Xbox Series X|S":"14.12.2022"})
+        info["source"] = "Wikidata / CD PROJEKT RED"
     cache.set(key, info, 86400)
     return info
 
