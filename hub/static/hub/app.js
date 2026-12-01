@@ -70,15 +70,34 @@ function mailSettings(confirm=false){
   open("Привязать почту",`<form id="bindmail" data-confirm="${confirm}" class="stack">${fields}<p class="error" role="alert"></p><button class="primary">${confirm?"Подтвердить почту":"Получить код"}</button></form>`);
 }
 function card(g){
-  return `<article class="game s${g.progress}" data-game="${g.id}" ${owner()?'draggable="true" tabindex="0" aria-description="Перетащи карточку или нажми Alt и стрелку для перемещения"':""}><div class="art"><span aria-hidden="true">✦</span>${img(g)}</div><div class="body"><div class="meta"><span>${esc(g.platform)}</span><span class="queue">${esc(g.queue||"")}</span></div><h3>${esc(g.title)}</h3>${g.release?`<small class="release">${esc(g.release)}</small>`:""}<div class="progress"><span>${labels[g.progress]}</span>${owner()?`<input type="range" min="0" max="3" step="1" value="${g.progress}" aria-label="Прогресс — ${esc(g.title)}" aria-valuetext="${labels[g.progress]}" data-slider="${g.id}">`:""}</div>${g.deadline?`<small class="muted">⚑ До ${fmt(g.deadline)}</small>`:""}<div class="actions">${btn(owner()?"Изменить":"Подробнее","edit",g.id)}${owner()?btn("Ссылка","share","card:"+g.id,"link"):""}</div></div></article>`;
+  return `<article class="game s${g.progress}" data-game="${g.id}" ${owner()?'draggable="true" tabindex="0" aria-description="Перетащи карточку или нажми Alt и стрелку для перемещения"':""}><div class="art"><span aria-hidden="true">✦</span>${img(g)}</div><div class="body"><div class="meta">${platformLabel(g.platform)}<span class="queue">${esc(g.queue||"")}</span></div><h3>${esc(g.title)}</h3>${g.release?`<small class="release">${esc(g.release)}</small>`:""}<div class="progress"><span>${labels[g.progress]}</span>${owner()?`<input type="range" min="0" max="3" step="1" value="${g.progress}" aria-label="Прогресс — ${esc(g.title)}" aria-valuetext="${labels[g.progress]}" data-slider="${g.id}">`:""}</div>${g.deadline?`<small class="muted">⚑ До ${fmt(g.deadline)}</small>`:""}<div class="actions">${btn(owner()?"Изменить":"Подробнее","edit",g.id)}${owner()?btn("Ссылка","share","card:"+g.id,"link"):""}</div></div></article>`;
 }
 const commonPlatforms=["ПК","ПК / VR","PS5","PS5 Pro","PS4","Xbox Series X|S","Xbox One","Switch","Switch 2","Steam Deck","macOS","Linux"];
 const families={"PS5 Pro":"PS5","ПК / VR":"ПК","Xbox Series":"Xbox Series X|S"};
 const uniq=values=>[...new Set(values.filter(Boolean))];
 const lanes={finished:"Пройдено",playing:"Играю",waiting:"В очереди",paused:"Отложено"};
 const laneOf=g=>g.queue==="Отложена"?"paused":["waiting","playing","finished","finished"][g.progress];
+// Match both the shelf's short labels and longer catalog platform names.
+const platformGlyphs=[
+  ["vr", /\b(?:vr\d*|psvr\d*|vive|oculus|meta quest)\b|virtual reality/i],
+  ["ps5-pro", /^(?:ps|playstation)\s*5\s*pro\b/i],
+  ["ps5", /^(?:ps|playstation)\s*5\b/i],
+  ["handheld", /steam\s*deck|\bpsp\b|\bvita\b|game\s*boy|nintendo\s*(?:[23]?ds)|rog ally|legion go/i],
+  ["playstation", /playstation|^ps(?:[1-4x]|\b)/i],
+  ["xbox", /xbox|^x(?:one|sxs|360)$/i],
+  ["switch", /\bswitch\b|\bnsw2?\b/i],
+  ["mac", /^(?:mac(?:os|intosh)?\b|mac os|os x|darwin)/i],
+  ["linux", /\blinux\b|\bubuntu\b|\bsteamos\b/i],
+  ["mobile", /android|\bios\b|ipados|iphone|mobile/i],
+  ["pc", /^(?:пк|pc|windows|microsoft windows|win(?:32|64)|dos|ms-dos)(?:$|[\s(/])/i],
+];
+function platformLabel(label,all=false){
+  if(!label)return "";
+  const icon=all?"all":platformGlyphs.find(([,pattern])=>pattern.test(label.trim()))?.[0]||"gamepad";
+  return `<span class="platform-label"><svg class="platform-icon icon-${icon}" aria-hidden="true" focusable="false"><use href="${document.body.dataset.platformIcons}#${icon}"></use></svg><span>${esc(label)}</span></span>`;
+}
 function chip(label,action,value,selected){
-  return `<button type="button" class="chip" data-action="${action}" data-arg="${esc(value)}" aria-pressed="${selected}">${esc(label)}</button>`;
+  return `<button type="button" class="chip" data-action="${action}" data-arg="${esc(value)}" aria-pressed="${selected}">${platformLabel(label,action==="filterPlatform"&&value==="")}</button>`;
 }
 function library(){
   const solo=state.mode==="card",title=owner()?"Моя полка":solo?"Карточка игры":"Полка · "+state.username;
@@ -148,7 +167,7 @@ function setEdition(form,value){
 }
 function editor(g={}){
   if(!owner()){
-    open(g.title,`<div class="stack"><div class="art">${img(g,false)}</div><p>${esc(g.platform)} · ${labels[g.progress]}</p>${g.release?`<p>Релиз · ${esc(g.release)}</p>`:""}${g.deadline?`<p>Пройти до ${fmt(g.deadline)}</p>`:""}</div>`);return;
+    open(g.title,`<div class="stack"><div class="art">${img(g,false)}</div><p>${platformLabel(g.platform)} · ${labels[g.progress]}</p>${g.release?`<p>Релиз · ${esc(g.release)}</p>`:""}${g.deadline?`<p>Пройти до ${fmt(g.deadline)}</p>`:""}</div>`);return;
   }
   open(g.id?"Карточка игры":"Новая карточка",`<form id="editor" class="stack"><label>Название<input name="title" maxlength="220" required value="${esc(g.title)}"></label><fieldset><legend>Платформа</legend><div class="edition-choices chips"></div><small class="edition-source muted"></small><details class="override"><summary>Другие платформы и ручной выбор</summary><div class="other-editions chips"></div><label>Название платформы<input id="customPlatform" maxlength="90" placeholder="Например, PS5 Pro"></label></details><input type="hidden" name="platform"></fieldset><details class="release-field" ${g.release?"open":""}><summary>Дата релиза</summary><input name="release" aria-label="Дата релиза" maxlength="100" value="${esc(g.release)}"></details><div class="two"><label>Очередь<select name="queue">${queues.map(q=>opt(q,g.queue||queues[0])).join("")}</select></label><label>Хочу пройти до<input type="date" name="deadline" value="${esc(g.deadline)}"></label></div><small class="muted">«Играю» добавляет игру на каждый день до выбранной даты. Без срока она остаётся в календаре, пока ты играешь.</small><label>Личная заметка<textarea name="note" maxlength="1200">${esc(g.note)}</textarea></label>${g.periods?.length?`<details><summary>Сохранённые игровые дни</summary><div id="periods" class="stack"></div></details>`:""}<p class="error" role="alert"></p><div class="actions"><button class="primary">Сохранить</button>${g.id?btn("Удалить игру","confirmDelete",g.id,"link danger"):""}</div></form>`);
   const form=$("#editor");
@@ -195,7 +214,7 @@ async function searchCatalog(){
     if(seq!==catalogSeq||!$("#results")||field.value.trim()!==term)return;
     hits=data.results||[];
     $("#catalogCredit").textContent=uniq(hits.map(catalogName)).join(" · ");
-    $("#results").innerHTML=hits.map((g,i)=>`<button type="button" class="result" data-action="pick" data-arg="${i}"><span class="thumb">${img(g)}</span><span>${esc(g.title)}<small>${esc(g.platform)}${g.release?" · "+esc(g.release):""} · ${catalogName(g)}</small></span></button>`).join("");
+    $("#results").innerHTML=hits.map((g,i)=>`<button type="button" class="result" data-action="pick" data-arg="${i}"><span class="thumb">${img(g)}</span><span>${esc(g.title)}<small>${platformLabel(g.platform)}${g.release?" · "+esc(g.release):""} · ${catalogName(g)}</small></span></button>`).join("");
     if(!hits.length)$("#results").textContent=data.error|| (data.unavailable?"Каталог временно недоступен. Игру можно добавить вручную.":"Совпадений пока нет.");
   }catch{if(seq===catalogSeq&&$("#results"))$("#results").textContent="Не удалось загрузить каталог.";}
 }
@@ -231,7 +250,7 @@ function calendar(){
 }
 function day(key){
   const games=state.games.filter(g=>g.deadline===key||dayGamesFor(g,key));
-  const row=g=>{const content=`<span class="day-thumb">${img(g,false)}</span><span>${esc(g.title)}<small>${esc(g.platform)}${g.deadline===key?" · ⚑ Срок прохождения":""}</small></span>`;
+  const row=g=>{const content=`<span class="day-thumb">${img(g,false)}</span><span>${esc(g.title)}<small>${platformLabel(g.platform)}${g.deadline===key?" · ⚑ Срок прохождения":""}</small></span>`;
     return owner()?`<button class="day-row" data-action="edit" data-arg="${g.id}">${content}</button>`:`<div class="day-row">${content}</div>`;
   };
   open(fmt(key),`<div class="stack">${games.length?games.map(row).join(""):"<p>Свободный игровой день.</p>"}${owner()&&state.games.length?`<form id="schedule" class="stack" data-day="${key}"><label>Запланировать игру<select name="game">${state.games.map(g=>`<option value="${g.id}">${esc(g.title)} · ${esc(g.platform)}</option>`).join("")}</select></label><p class="error"></p><button class="primary">Добавить на этот день</button></form>`:""}</div>`);

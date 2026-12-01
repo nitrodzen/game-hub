@@ -30,7 +30,12 @@ dialog{background:var(--panel);color:var(--text);border:1px solid #494b58;border
 .platformbar,.chips{display:flex;flex-wrap:wrap;align-items:center;gap:7px}
 .platformbar{padding:10px 0}.chip{padding:7px 14px;border-radius:999px;background:#1a1c24;font-size:.88rem}
 .chip[aria-pressed=true]{color:var(--lime);border-color:#788949;background:#2c3324}
-.chip[aria-pressed=true]::before{content:"●";font-size:.64em;margin-right:6px;vertical-align:middle}
+.platform-label{display:inline-flex;align-items:center;gap:.45em;max-width:100%;vertical-align:middle}.platform-label>span{min-width:0;overflow-wrap:anywhere}
+.platform-icon{flex:none;width:1.15em;height:1.15em;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;pointer-events:none}
+.chip .platform-icon{width:18px;height:18px}
+.icon-ps5,.icon-ps5-pro,.icon-playstation,.icon-mac{color:#a7c7ff}.icon-xbox{color:#93dc94}.icon-switch{color:#ff979a}
+.icon-vr,.icon-handheld{color:#cfadff}.icon-linux{color:#f3ce83}.icon-pc{color:#92d8e6}
+.chip[aria-pressed=true] .platform-icon{color:inherit}
 fieldset{min-width:0;margin:0;padding:12px;border:1px solid var(--line);border-radius:11px}legend,summary{font-size:.9rem;color:var(--muted)}
 summary{cursor:pointer}.override{margin-top:8px}.override input,.release-field input{margin-top:7px}.edition-source:empty{display:none}
 .board{--left:56px;--right:56px;display:grid;grid-template-columns:var(--left) minmax(0,1fr) var(--right);align-items:start;gap:clamp(16px,2.4vw,36px)}
