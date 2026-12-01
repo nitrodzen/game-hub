@@ -25,6 +25,11 @@ class ShelfTests(TestCase):
         self.assertEqual(self.post(f"games/{gid}",{"progress":3},other).status_code,404)
         self.assertEqual(self.post(f"games/{gid}/delete",{},other).status_code,404)
         self.assertEqual(self.post("sharing",{"scope":"card","enabled":True,"game_id":gid},other).status_code,404)
+        extra_day = {"day":"2027-01-08"}
+        self.assertEqual(self.post(f"games/{gid}/schedule", extra_day, other).status_code, 404)
+        for _ in range(2):
+            self.assertEqual(self.post(f"games/{gid}/schedule", extra_day).status_code, 200)
+        self.assertEqual(Game.objects.get(pk=gid).periods.count(), 3)
         paths={}
         for scope in ("card","library","calendar"):
             args={"scope":scope,"game_id":gid,"enabled":True}

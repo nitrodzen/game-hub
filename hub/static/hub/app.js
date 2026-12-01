@@ -75,7 +75,7 @@ function addPeriod(a="",b=""){
 }
 let hits=[],catalogSeq=0,catalogTimer;
 function add(){
-  open("Добавить игру",`<div class="stack"><label>Поиск игр<input type="search" id="lookup" maxlength="100" placeholder="Название игры…" autofocus></label><strong id="resultsTitle">Ближайшие релизы</strong><div id="results" class="results" aria-live="polite"></div><div class="actions">${btn("Добавить вручную","manual")}</div><small class="muted">Данные и обложки · IGDB / Steam</small></div>`);
+  open("Добавить игру",`<div class="stack"><label>Поиск игр<input type="search" id="lookup" maxlength="100" placeholder="Название игры…" autofocus></label><strong id="resultsTitle">Ближайшие релизы</strong><div id="results" class="results" aria-live="polite"></div><div class="actions">${btn("Добавить вручную","manual")}</div><small class="muted" id="catalogCredit">Данные и обложки · IGDB / Steam</small></div>`);
   searchCatalog();
 }
 async function searchCatalog(){
@@ -86,6 +86,10 @@ async function searchCatalog(){
     const res=await fetch("/api/catalog/?q="+encodeURIComponent(term));const data=await res.json();
     if(seq!==catalogSeq||!$("#results")||field.value.trim()!==term)return;
     hits=data.results||[];
+    if(hits.length){
+      const steam=hits[0].source_id.startsWith("steam:");
+      $("#catalogCredit").innerHTML=steam?'Каталог <a href="https://store.steampowered.com/" target="_blank" rel="noreferrer">Steam</a> · ПК. Игру для другой платформы можно добавить вручную.':'Каталог и обложки · <a href="https://www.igdb.com/" target="_blank" rel="noreferrer">IGDB</a>';
+    }
     $("#results").innerHTML=hits.map((g,i)=>`<button type="button" class="result" data-action="pick" data-arg="${i}"><span class="thumb">${img(g)}</span><span>${esc(g.title)}<small>${esc(g.platform)} · ${esc(g.release||"Дата не объявлена")} · ${g.source_id?.startsWith("steam:")?"Steam":"IGDB"}</small></span></button>`).join("");
     if(!hits.length)$("#results").textContent=data.error|| (data.unavailable?"Каталог временно недоступен. Игру можно добавить вручную.":"Совпадений пока нет.");
   }catch{if(seq===catalogSeq&&$("#results"))$("#results").textContent="Не удалось загрузить каталог.";}
@@ -104,7 +108,7 @@ function calendar(){
   let cells='<div class="pad"></div>'.repeat((first.getDay()+6)%7);
   for(let n=1;n<=length;n++){
     const key=dayKey(new Date(y,m,n)), games=dayGames(key), deadlines=state.games.filter(g=>g.deadline===key);
-    cells+=`<button class="day${key===today?" today":""}" aria-label="${esc(fmt(key))}, игр: ${games.length}, сроков: ${deadlines.length}" data-action="day" data-arg="${key}"><span class="num">${n}</span>${games.slice(0,3).map(g=>`<span class="mini">${img(g)}${esc(g.title)}</span>`).join("")}${games.length>3?`<span class="more">Ещё ${games.length-3}</span>`:""}${deadlines.length?`<span class="flag">⚑ ${esc(deadlines[0].title)}${deadlines.length>1?" +"+(deadlines.length-1):""}</span>`:""}</button>`;
+    cells+=`<button class="day${key===today?" today":""}" aria-label="${esc(fmt(key))}, игр: ${games.length}, сроков: ${deadlines.length}" data-action="day" data-arg="${key}"><span class="num">${n}</span>${games.slice(0,3).map(g=>`<span class="mini${g.cover?"":" no-cover"}">${img(g)}${esc(g.title)}</span>`).join("")}${games.length>3?`<span class="more">Ещё ${games.length-3}</span>`:""}${deadlines.length?`<span class="flag">⚑ ${esc(deadlines[0].title)}${deadlines.length>1?" +"+(deadlines.length-1):""}</span>`:""}</button>`;
   }
   app.innerHTML=`<div class="heading"><div><h1>Календарь</h1><p class="sub">${owner()?"Игровые дни и сроки прохождения":esc(state.username)}</p></div>${owner()?btn("Поделиться","share","calendar"):""}</div><div class="sectionhead"><h2>${esc(monthTitle())}</h2><div class="actions">${btn("Назад","month","-1")}${btn("Сегодня","month","0")}${btn("Далее","month","1")}</div></div><div class="week">${["Пн","Вт","Ср","Чт","Пт","Сб","Вс"].map(x=>`<div>${x}</div>`).join("")}</div><div class="month">${cells}</div>`;
 }
