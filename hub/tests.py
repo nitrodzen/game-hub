@@ -1,4 +1,5 @@
 import io
+from email.utils import parseaddr
 import re
 from unittest.mock import patch
 from PIL import Image
@@ -60,7 +61,7 @@ class ShelfTests(TestCase):
         message=mail.outbox[-1]
         self.assertEqual(len(message.to),1)
         self.assertEqual(message.alternatives[0].mimetype,"text/html")
-        self.assertIn("@localhost>",message.extra_headers["Message-ID"])
+        self.assertTrue(message.extra_headers["Message-ID"].endswith("@"+parseaddr(message.from_email)[1].split("@")[1]+">"))
         code=re.search(r"\b\d{6}\b",mail.outbox[-1].body)[0]
         self.assertEqual(self.post("account/verify",{"code":code,"password":"enough-characters"},Client()).status_code,400)
         self.assertEqual(self.post("account/verify",{"code":code,"password":"enough-characters"},other).status_code,200)
