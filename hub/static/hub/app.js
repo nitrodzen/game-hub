@@ -88,12 +88,35 @@ function library(){
   <div class="tools"><input type="search" id="search" aria-label="Поиск по полке" placeholder="Найти игру…" value="${esc(query)}"><select id="queue" aria-label="Очередь"><option value="">Вся очередь</option>${queues.map(q=>opt(q,queue)).join("")}</select></div>`}<div id="list"></div>`;
   renderList();
 }
+const sideLanes=["finished","paused"];
+const openSides=new Map();
+function sidePreference(){
+  const key="gamehub.shelf.sides."+state.mode+"."+state.username;
+  if(!openSides.has(key)){
+    let saved=[];
+    try{const value=JSON.parse(localStorage.getItem(key));if(Array.isArray(value))saved=value;}catch{}
+    openSides.set(key,new Set(saved.filter(lane=>sideLanes.includes(lane))));
+  }
+  return {key,opened:openSides.get(key)};
+}
+function toggleLane(lane){
+  if(!sideLanes.includes(lane))return;
+  const {key,opened}=sidePreference();
+  if(opened.has(lane))opened.delete(lane);else opened.add(lane);
+  try{localStorage.setItem(key,JSON.stringify([...opened]));}catch{}
+  renderList();
+  $(`[data-action="toggleLane"][data-arg="${lane}"]`).focus({preventScroll:true});
+}
 function renderList(){
   const games=state.games.filter(g=>(!platform||g.platform===platform)&&(!queue||g.queue===queue)&&g.title.toLocaleLowerCase().includes(query.toLocaleLowerCase()));
   if(state.mode==="card"){ $("#list").innerHTML=games.map(card).join("");return; }
+  const {opened}=sidePreference();
   function section(key){
     const group=games.filter(g=>laneOf(g)===key);
-    return `<section class="lane lane-${key}" data-lane="${key}"><h2>${lanes[key]} <small>${group.length}</small></h2><div class="lane-cards">${group.map(card).join("")}</div>${group.length?"":'<p class="lane-empty">Пока пусто</p>'}</section>`;
+    const side=sideLanes.includes(key), collapsed=side&&!opened.has(key);
+    const label=`<span class="lane-name">${lanes[key]}</span><small>${group.length}</small>`;
+    const heading=side?`<button type="button" class="lane-toggle" data-action="toggleLane" data-arg="${key}" aria-expanded="${!collapsed}" aria-controls="cards-${key}">${label}<span class="chevron" aria-hidden="true"></span></button>`:label;
+    return `<section class="lane lane-${key}${side?" side-lane":""}${collapsed?" folded":""}" data-lane="${key}"><h2>${heading}</h2><div id="cards-${key}" class="lane-content" ${collapsed?"hidden":""}>${collapsed?"":group.length?`<div class="lane-cards">${group.map(card).join("")}</div>`:'<p class="lane-empty">Пока пусто</p>'}</div></section>`;
   }
   $("#list").innerHTML=`<div class="board">${section("finished")}<div class="board-center">${section("playing")}${section("waiting")}</div>${section("paused")}</div>`;
 }
@@ -291,6 +314,7 @@ document.addEventListener("click",async e=>{
       break;}
     case "edit":editor(game());break;
     case "platformSettings":platformSettings();break;
+    case "toggleLane":toggleLane(arg);break;
     case "filterPlatform":platform=arg;library();break;
     case "toggleOwned":target.setAttribute("aria-pressed",target.getAttribute("aria-pressed")!=="true");break;
     case "otherEdition":{const f=target.form;f.platformEdited=true;f.elements.platform.value=arg;editorPlatforms(f,{},f.info);$("#customPlatform").value="";setEdition(f,arg);break;}
@@ -310,7 +334,7 @@ document.addEventListener("click",async e=>{
 let dragged=null,dropHint=null,touchDrag=null,holdTimer;
 const controls="button,input,textarea,select,a,summary,label";
 function clearHint(){
-  dropHint?.node.classList.remove("drop-before","drop-after","drop-lane");
+  if(dropHint)dropHint.node.classList.remove(dropHint.marker);
   dropHint=null;
 }
 function endDrag(){
@@ -318,19 +342,36 @@ function endDrag(){
   dragged?.classList.remove("dragging");dragged=null;touchDrag=null;
 }
 function locateDrop(node,x,y){
-  clearHint();
   const lane=node?.closest("[data-lane]");
-  if(!lane||!dragged)return;
-  const anchor=node.closest("[data-game]");
-  if(anchor===dragged)return;
-  const rect=anchor?.getBoundingClientRect();
-  const after=!!rect && (y>rect.top+rect.height*.65 || (y>=rect.top+rect.height*.35 && x>rect.left+rect.width/2));
-  dropHint={node:anchor||lane,lane:lane.dataset.lane,anchor:anchor?Number(anchor.dataset.game):null,after};
-  dropHint.node.classList.add(anchor?(after?"drop-after":"drop-before"):"drop-lane");
+  if(!lane||!dragged){clearHint();return;}
+  let anchor=node.closest("[data-game]");
+  // The gutter between two cards belongs to their nearest edge.
+  if(!anchor&&node.matches(".lane-cards")){
+    let nearest=Infinity;
+    for(const card of node.children){
+      const r=card.getBoundingClientRect();
+      const distance=Math.hypot(Math.max(r.left-x,0,x-r.right),Math.max(r.top-y,0,y-r.bottom));
+      if(distance<nearest){nearest=distance;anchor=card;}
+    }
+  }
+  if(anchor===dragged){clearHint();return;}
+  let edge="lane";
+  if(anchor){
+    const r=anchor.getBoundingClientRect();
+    const dx=(x-r.left)/r.width-.5,dy=(y-r.top)/r.height-.5;
+    edge=Math.abs(dx)>=Math.abs(dy)?(dx<0?"left":"right"):(dy<0?"top":"bottom");
+  }
+  const target=anchor||lane,marker="drop-"+edge;
+  if(dropHint?.node===target&&dropHint.marker===marker)return;
+  clearHint();
+  dropHint={node:target,marker,lane:lane.dataset.lane,anchor:anchor?Number(anchor.dataset.game):null,after:edge==="right"||edge==="bottom"};
+  target.classList.add(marker);
 }
 async function moveCard(id,target){
   try{await api("games/"+id+"/move",{lane:target.lane,anchor:target.anchor,after:target.after});await refresh();
-    document.querySelector(`[data-game="${id}"]`)?.focus({preventScroll:true});
+    const card=$(`[data-game="${id}"]`);
+    if(!card)notice("Перемещено в «"+lanes[target.lane]+"»");
+    (card||$(`[data-action="toggleLane"][data-arg="${target.lane}"]`))?.focus({preventScroll:true});
   }catch(err){notice(err.message);await refresh();}
 }
 function finishDrop(){
@@ -346,10 +387,11 @@ document.addEventListener("dragstart",e=>{
   e.dataTransfer.setData("text/plain",card.dataset.game);
 });
 document.addEventListener("dragover",e=>{
-  if(!dragged||!e.target.closest("[data-lane]"))return;
+  if(!dragged)return;
+  if(!e.target.closest("[data-lane]")){clearHint();return;}
   e.preventDefault();locateDrop(e.target,e.clientX,e.clientY);
 });
-document.addEventListener("drop",e=>{if(dragged){e.preventDefault();finishDrop();}});
+document.addEventListener("drop",e=>{if(dragged){e.preventDefault();locateDrop(e.target,e.clientX,e.clientY);finishDrop();}});
 document.addEventListener("dragend",endDrag);
 document.addEventListener("touchstart",e=>{
   if(!owner()||e.touches.length!==1||e.target.closest(controls))return;
@@ -365,7 +407,10 @@ document.addEventListener("touchmove",e=>{
   if(t.clientY<65||t.clientY>innerHeight-65)window.scrollBy(0,t.clientY<65?-22:22);
   locateDrop(document.elementFromPoint(t.clientX,t.clientY),t.clientX,t.clientY);
 },{passive:false});
-document.addEventListener("touchend",()=>{if(dragged)finishDrop();else endDrag();});
+document.addEventListener("touchend",e=>{
+  if(!dragged){endDrag();return;}
+  const t=e.changedTouches[0];locateDrop(document.elementFromPoint(t.clientX,t.clientY),t.clientX,t.clientY);finishDrop();
+});
 document.addEventListener("touchcancel",endDrag);
 document.addEventListener("contextmenu",e=>{if(touchDrag||dragged)e.preventDefault();});
 document.addEventListener("keydown",e=>{
