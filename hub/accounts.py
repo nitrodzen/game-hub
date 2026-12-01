@@ -149,15 +149,16 @@ def request_reset(request):
     throttle(request,"reset-address",1,60,identity=address)
     throttle(request,"reset-address-hour",5,3600,identity=address)
     verified = VerifiedAddress.objects.select_related("owner").filter(address=address,owner__is_active=True).first()
+    lifetime = f"{settings.PASSWORD_RESET_TIMEOUT // 3600} ч"
     if verified:
         uid = urlsafe_base64_encode(force_bytes(verified.owner_id))
         token = default_token_generator.make_token(verified.owner)
         link = f"{settings.GAMEHUB_ORIGIN}/#reset/{uid}/{token}"
         mail(address, "Game Hub · Восстановление пароля",
-             f"Чтобы задать новый пароль, открой ссылку:\n\n{link}\n\nСсылка действует 30 минут. "
+             f"Чтобы задать новый пароль, открой ссылку:\n\n{link}\n\nСсылка действует {lifetime}. "
              "Если ты не запрашивал смену пароля, ничего делать не нужно.",
-             instruction="Восстановление пароля Game Hub", action=link, lifetime="30 минут", link=True)
-    return {"sent":True}
+             instruction="Восстановление пароля Game Hub", action=link, lifetime=lifetime, link=True)
+    return {"sent":True, "lifetime":lifetime}
 
 
 def finish_reset(request):

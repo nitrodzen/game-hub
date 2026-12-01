@@ -7,7 +7,7 @@ const labels = ["Не начата","Играю","Сюжет пройден","�
 const queues = ["В очереди","Следующая","Приоритет","Отложена","Кандидат"];
 const token = location.pathname.match(/^\/s\/([\w-]+)\/$/)?.[1];
 let state, view="library", query="", platform="", queue="", authMode="login", month=new Date(), timer;
-let pendingEmail="";
+let pendingEmail="", resetLifetime="";
 let resetParts=location.hash.match(/^#reset\/([A-Za-z0-9_-]+)\/([A-Za-z0-9-]+)$/);
 if(resetParts)authMode="reset";
 const sharedMonth=new URLSearchParams(location.search).get("month");
@@ -59,7 +59,7 @@ function auth(){
   if(authMode==="reset")fields=passwordField(true);
   if(authMode==="recover")fields=loginField+'<label>Резервный код<input name="code" required autocomplete="off"></label>'+passwordField(true);
   const links=authMode==="login"?btn("Создать аккаунт","auth","register","link")+btn("Забыл пароль","auth","forgot","link"):btn("Вернуться ко входу","auth","login","link")+(authMode==="forgot"?btn("У меня резервный код","auth","recover","link"):"")+(authMode==="verify"?btn("Получить новый код","resend","","link"):"");
-  app.innerHTML=`<section class="auth"><div class="auth-art"><span class="credit">Hollow Knight · Team Cherry</span><h1>Твоя игровая полка</h1><p>Собери очередь игр, запланируй прохождение и отмечай каждую платину.</p></div><div class="auth-box"><h2>${titles[authMode]}</h2>${authMode==="sent"?'<p>Если для этой почты есть аккаунт, мы отправили ссылку на 30 минут. Проверь также папку «Спам».</p>':`<form id="auth" class="stack">${fields}<p class="error" role="alert"></p><button class="primary">${submitText[authMode]}</button></form>`}<div class="actions">${links}</div></div></section>`;
+  app.innerHTML=`<section class="auth"><div class="auth-art"><span class="credit">Hollow Knight · Team Cherry</span><h1>Твоя игровая полка</h1><p>Собери очередь игр, запланируй прохождение и отмечай каждую платину.</p></div><div class="auth-box"><h2>${titles[authMode]}</h2>${authMode==="sent"?`<p>Если для этой почты есть аккаунт, мы отправили ссылку. ${resetLifetime?"Срок действия — "+esc(resetLifetime)+". ":""}Проверь также папку «Спам».</p>`:`<form id="auth" class="stack">${fields}<p class="error" role="alert"></p><button class="primary">${submitText[authMode]}</button></form>`}<div class="actions">${links}</div></div></section>`;
 }
 function codeField(){
   return '<label>Код из письма<input name="code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" placeholder="6 цифр" required></label>';
@@ -173,7 +173,7 @@ document.addEventListener("submit",async e=>{
       if(authMode==="reset" && resetParts){fields.uid=resetParts[1];fields.token=resetParts[2];}
       const data=await api("account/"+authMode,fields);
       if(authMode==="register"){pendingEmail=fields.email;authMode="verify";auth();return;}
-      if(authMode==="forgot"){authMode="sent";auth();return;}
+      if(authMode==="forgot"){resetLifetime=data.lifetime||"";authMode="sent";auth();return;}
       if(authMode==="reset"){resetParts=null;history.replaceState(null,"",location.pathname);notice("Пароль обновлён");}
       pendingEmail="";authMode="login";await refresh();
       if(data.recovery)open("Сохрани резервный код",`<div class="stack"><p>Он понадобится для восстановления без почты. Сохрани его отдельно от пароля.</p><code class="recovery">${esc(data.recovery)}</code>${btn("Сохранил","close","","primary")}</div>`);

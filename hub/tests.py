@@ -1,4 +1,5 @@
 import io
+from datetime import datetime, timedelta
 from email.utils import parseaddr
 import re
 from unittest.mock import patch
@@ -6,6 +7,7 @@ from PIL import Image
 from django.core import mail
 from .models import CoverThumbnail, EmailChallenge, Recovery
 from .views import new_recovery
+from django.contrib.auth.tokens import default_token_generator
 from django.contrib.auth.models import User
 from django.test import Client, TestCase
 
@@ -70,11 +72,19 @@ class ShelfTests(TestCase):
         for name in ("fresh","FRESH@EXAMPLE.ORG"):
             self.assertEqual(self.post("account/login",{"username":name,"password":"enough-characters"},other).status_code,200)
             self.post("account/logout",{},other)
-        self.post("account/forgot",data,other)
+        issued = datetime(2026, 12, 1, 8, 57)
+        with patch.object(default_token_generator, "_now", return_value=issued):
+            self.assertEqual(self.post("account/forgot",data,other).json()["lifetime"],"2 ч")
+        self.assertIn("2 ч", mail.outbox[-1].body)
+        self.assertIn("2 ч", mail.outbox[-1].alternatives[0].content)
         uid,token=re.search(r"#reset/([^/]+)/([^\s]+)",mail.outbox[-1].body).groups()
         reset={"uid":uid,"token":token,"password":"new-password-123"}
-        self.assertEqual(self.post("account/reset",reset,other).status_code,200)
-        self.assertEqual(self.post("account/reset",reset,other).status_code,400)
+        # An expired attempt must leave the token unused for the boundary checks.
+        with patch.object(default_token_generator, "_now", return_value=issued+timedelta(hours=2,seconds=1)):
+            self.assertEqual(self.post("account/reset",reset,other).status_code,400)
+        with patch.object(default_token_generator, "_now", return_value=issued+timedelta(hours=2)):
+            self.assertEqual(self.post("account/reset",reset,other).status_code,200)
+            self.assertEqual(self.post("account/reset",reset,other).status_code,400)
         self.assertEqual(self.post("account/login",{"username":"fresh","password":"enough-characters"},other).status_code,400)
         secured=Client(enforce_csrf_checks=True)
         self.assertEqual(self.post("account/login",data,secured).status_code,403)
