@@ -43,3 +43,16 @@ class Attempt(models.Model):
     key = models.CharField(max_length=64, primary_key=True)
     count = models.PositiveIntegerField()
     until = models.DateTimeField()
+
+class VerifiedAddress(models.Model):
+    owner = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    address = models.EmailField(unique=True)
+
+
+class EmailChallenge(models.Model):
+    key = models.CharField(max_length=64, primary_key=True)
+    address = models.EmailField()
+    owner = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.CASCADE)
+    digest = models.CharField(max_length=64)
+    expires = models.DateTimeField()
+    remaining = models.PositiveSmallIntegerField(default=5)

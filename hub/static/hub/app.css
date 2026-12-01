@@ -21,3 +21,4 @@ dialog{background:var(--panel);color:var(--text);border:1px solid #494b58;border
 
 .muted a{color:inherit}.mini.no-cover{background:#38404e}
 @media(max-width:720px){.mini.no-cover{font-size:.65rem;line-height:14px;padding:0 2px;color:#f5f5fa}}
+.share-preview{width:100%;height:auto;border-radius:12px;border:1px solid var(--line)}

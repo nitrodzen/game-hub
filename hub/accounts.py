@@ -1,0 +1,188 @@
+"""Verified addresses, session-bound signup codes and single-use password reset links."""
+import re
+import secrets
+from datetime import timedelta
+from smtplib import SMTPException
+
+from django.conf import settings
+from django.contrib.auth import authenticate, login
+from django.contrib.auth.models import User
+from django.contrib.auth.tokens import default_token_generator
+from django.core.exceptions import ValidationError
+from django.core.mail import send_mail
+from django.core.validators import validate_email
+from django.db import transaction
+from django.http import Http404
+from django.utils import timezone
+from django.utils.crypto import constant_time_compare, salted_hmac
+from django.utils.encoding import force_bytes
+from django.utils.http import urlsafe_base64_decode, urlsafe_base64_encode
+
+from .models import EmailChallenge, Recovery, VerifiedAddress
+from .views import string, throttle
+
+
+def mail(address, subject, body):
+    try:
+        send_mail(subject, body, settings.DEFAULT_FROM_EMAIL, [address])
+    except (OSError, SMTPException) as exc:
+        raise ValidationError("Почта временно недоступна. Попробуй чуть позже.") from exc
+
+
+def address_from(fields):
+    address = string(fields, "email", 254, True).lower()
+    validate_email(address)
+    return address
+
+
+def password_from(fields):
+    password = string(fields, "password", 256, True, strip=False)
+    if len(password) < 10:
+        raise ValidationError("В пароле должно быть хотя бы 10 символов.")
+    return password
+
+
+def nickname(fields, address):
+    supplied = string(fields, "nickname", 48).lower()
+    if supplied:
+        if not re.fullmatch(r"[\w.-]{3,48}", supplied):
+            raise ValidationError("В нике допустимы 3–48 букв, цифр, точек, дефисов или подчёркиваний.")
+        if User.objects.filter(username=supplied).exists():
+            raise ValidationError("Этот ник уже занят. Выбери другой.")
+        return supplied
+    base = re.sub(r"[^\w.-]", "", address.split("@", 1)[0])[:40]
+    if len(base) < 3:
+        base = "player-" + base
+    candidate = base
+    while User.objects.filter(username=candidate).exists():
+        candidate = base + "-" + secrets.token_hex(3)
+    return candidate
+
+
+def send_code(request, bind):
+    address = address_from(request.fields)
+    user = request.user if bind else None
+    if bind:
+        if not user.is_authenticated:
+            raise Http404
+        if VerifiedAddress.objects.filter(owner=user).exists():
+            raise ValidationError("У аккаунта уже есть подтверждённая почта.")
+        if not user.check_password(string(request.fields, "password", 256, True, strip=False)):
+            raise ValidationError("Проверь текущий пароль.")
+    throttle(request, "code-address", 1, 60, identity=address)
+    throttle(request, "code-address-hour", 5, 3600, identity=address)
+    token = secrets.token_urlsafe(32)
+    code = f"{secrets.randbelow(1000000):06d}"
+    now = timezone.now()
+    previous = request.session.get("email_challenge")
+    with transaction.atomic():
+        EmailChallenge.objects.filter(expires__lte=now).delete()
+        if previous:
+            EmailChallenge.objects.filter(pk=previous).delete()
+        if not VerifiedAddress.objects.filter(address=address).exists():
+            challenge = EmailChallenge.objects.create(key=token, address=address, owner=user,
+                digest=salted_hmac(token, code).hexdigest(), expires=now + timedelta(minutes=10))
+        else:
+            challenge = None
+    request.session["email_challenge"] = token
+    if challenge:
+        try:
+            reason = "привязки почты" if bind else "регистрации"
+            mail(address, "Game Hub · Код подтверждения", f"Код для {reason} в Game Hub: {code}\n\n"
+                 "Введи его на сайте в течение 10 минут. Если ты не запрашивал код, письмо можно удалить.")
+        except ValidationError:
+            challenge.delete()
+            raise
+    return {"sent":True}
+
+
+def verify_code(request, bind):
+    key = request.session.get("email_challenge")
+    supplied = string(request.fields, "code", 6, True)
+    failed = False
+    if bind and not request.user.is_authenticated:
+        raise Http404
+    with transaction.atomic():
+        challenge = EmailChallenge.objects.filter(pk=key, owner=request.user if bind else None,
+            expires__gt=timezone.now(), remaining__gt=0).first()
+        if not challenge:
+            raise ValidationError("Код истёк. Запроси новое письмо.")
+        if not constant_time_compare(salted_hmac(challenge.key, supplied).hexdigest(), challenge.digest):
+            challenge.remaining -= 1
+            challenge.save(update_fields=["remaining"])
+            failed = True
+        else:
+            if VerifiedAddress.objects.filter(address=challenge.address).exists():
+                raise ValidationError("Адрес уже привязан. Попробуй войти или восстановить пароль.")
+            if bind:
+                user = request.user
+                if VerifiedAddress.objects.filter(owner=user).exists():
+                    raise ValidationError("У аккаунта уже есть подтверждённая почта.")
+            else:
+                user = User.objects.create_user(username=nickname(request.fields,challenge.address),
+                                                password=password_from(request.fields))
+            VerifiedAddress.objects.create(owner=user, address=challenge.address)
+            user.email = challenge.address
+            user.save(update_fields=["email"])
+            Recovery.objects.filter(owner=user).delete()
+            challenge.delete()
+    if failed:
+        raise ValidationError("Неверный код подтверждения.")
+    request.session.pop("email_challenge", None)
+    if not bind:
+        login(request, user)
+    return {}
+
+
+def request_reset(request):
+    address = address_from(request.fields)
+    throttle(request,"reset-address",1,60,identity=address)
+    throttle(request,"reset-address-hour",5,3600,identity=address)
+    verified = VerifiedAddress.objects.select_related("owner").filter(address=address,owner__is_active=True).first()
+    if verified:
+        uid = urlsafe_base64_encode(force_bytes(verified.owner_id))
+        token = default_token_generator.make_token(verified.owner)
+        link = f"{settings.GAMEHUB_ORIGIN}/#reset/{uid}/{token}"
+        mail(address, "Game Hub · Восстановление пароля",
+             f"Чтобы задать новый пароль, открой ссылку:\n\n{link}\n\nСсылка действует 30 минут. "
+             "Если ты не запрашивал смену пароля, ничего делать не нужно.")
+    return {"sent":True}
+
+
+def finish_reset(request):
+    password = password_from(request.fields)
+    try:
+        user_id = int(urlsafe_base64_decode(string(request.fields,"uid",32,True)))
+    except (ValueError,TypeError,OverflowError):
+        user_id = 0
+    token = string(request.fields,"token",128,True)
+    with transaction.atomic():
+        user = User.objects.filter(pk=user_id if 0 < user_id < 2**63 else 0,is_active=True,verifiedaddress__isnull=False).first()
+        if not user or not default_token_generator.check_token(user,token):
+            raise ValidationError("Ссылка истекла или уже использована. Запроси новое письмо.")
+        user.set_password(password)
+        user.save(update_fields=["password"])
+    login(request,user)
+    return {}
+
+
+def email_account(request, action):
+    if action not in {"login","register","verify","forgot","reset","bind","bind-verify"}:
+        raise Http404
+    throttle(request, "auth-"+action, 10 if action in ("register","forgot","bind") else 30, 600)
+    if action == "login":
+        name = string(request.fields,"username",254,True).lower()
+        if "@" in name:
+            name = VerifiedAddress.objects.filter(address=name).values_list("owner__username",flat=True).first() or ""
+        user = authenticate(request, username=name, password=string(request.fields,"password",256,True,strip=False))
+        if not user:
+            raise ValidationError("Проверь почту или ник и пароль.")
+        login(request,user)
+        return {}
+    if action in ("register","bind"):
+        return send_code(request, action=="bind")
+    if action in ("verify","bind-verify"):
+        return verify_code(request, action=="bind-verify")
+    if action == "forgot":
+        return request_reset(request)
+    return finish_reset(request)

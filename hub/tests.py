@@ -1,4 +1,10 @@
+import io
+import re
 from unittest.mock import patch
+from PIL import Image
+from django.core import mail
+from .models import EmailChallenge, Recovery
+from .views import new_recovery
 from django.contrib.auth.models import User
 from django.test import Client, TestCase
 
@@ -48,18 +54,59 @@ class ShelfTests(TestCase):
 
     def test_recovery_and_csrf(self):
         other=Client()
-        data={"username":"fresh","password":"easy-to-remember-123"}
-        registered=self.post("account/register",data,other).json()
-        self.assertTrue(registered["recovery"])
-        self.assertEqual(other.get("/api/state/").json()["games"],[])
+        data={"email":"fresh@example.org"}
+        self.assertEqual(self.post("account/register",data,other).status_code,200)
+        self.assertFalse(User.objects.filter(username="fresh").exists())
+        code=re.search(r"\b\d{6}\b",mail.outbox[-1].body)[0]
+        self.assertEqual(self.post("account/verify",{"code":code,"password":"enough-characters"},Client()).status_code,400)
+        self.assertEqual(self.post("account/verify",{"code":code,"password":"enough-characters"},other).status_code,200)
+        self.assertEqual(other.get("/api/state/").json()["email"],"fresh@example.org")
         self.post("account/logout",{},other)
-        data.update(code=registered["recovery"],password="new-password-123")
-        renewed=self.post("account/recover",data,other).json()
-        self.assertNotEqual(renewed["recovery"],data["code"])
-        self.assertEqual(self.post("account/recover",data,other).status_code,400)
+        for name in ("fresh","FRESH@EXAMPLE.ORG"):
+            self.assertEqual(self.post("account/login",{"username":name,"password":"enough-characters"},other).status_code,200)
+            self.post("account/logout",{},other)
+        self.post("account/forgot",data,other)
+        uid,token=re.search(r"#reset/([^/]+)/([^\s]+)",mail.outbox[-1].body).groups()
+        reset={"uid":uid,"token":token,"password":"new-password-123"}
+        self.assertEqual(self.post("account/reset",reset,other).status_code,200)
+        self.assertEqual(self.post("account/reset",reset,other).status_code,400)
+        self.assertEqual(self.post("account/login",{"username":"fresh","password":"enough-characters"},other).status_code,400)
         secured=Client(enforce_csrf_checks=True)
         self.assertEqual(self.post("account/login",data,secured).status_code,403)
         self.assertTrue(User.objects.get(username="fresh").password.startswith("argon2$"))
+
+    def test_legacy_binding_and_code_limits(self):
+        new_recovery(self.owner)
+        fields={"email":"sample@example.org","password":"ten-characters"}
+        self.assertEqual(self.post("account/bind",fields).status_code,200)
+        code=re.search(r"\b\d{6}\b",mail.outbox[-1].body)[0]
+        wrong="000000" if code!="000000" else "111111"
+        self.assertEqual(self.post("account/bind-verify",{"code":wrong}).status_code,400)
+        self.assertEqual(EmailChallenge.objects.get().remaining,4)
+        self.assertEqual(self.post("account/verify",{"code":code,"password":"new-password-123"}).status_code,400)
+        self.assertEqual(self.post("account/bind-verify",{"code":code}).status_code,200)
+        self.assertFalse(Recovery.objects.filter(owner=self.owner).exists())
+        self.assertEqual(self.owner.verifiedaddress.address,"sample@example.org")
+        self.assertEqual(self.post("account/forgot",{"email":"nobody@example.org"}).status_code,200)
+        self.assertEqual(len(mail.outbox),1)
+
+    def test_social_preview_and_revocation(self):
+        card={"title":"Visible game","platform":"PC","deadline":"2027-01-11","note":"Hidden private note"}
+        self.post("games",card)
+        self.post("games",{"title":"Another month","platform":"PS5","deadline":"2027-02-11"})
+        t=self.post("sharing",{"scope":"calendar","enabled":True}).json()["token"]
+        path=f"/s/{t}/"
+        guest=Client()
+        page=guest.get(path+"?month=2027-01")
+        self.assertContains(page,'property="og:image"')
+        self.assertContains(page,'Visible game')
+        self.assertNotContains(page,'Another month')
+        self.assertNotContains(page,'Hidden private note')
+        pic=guest.get(path+"preview.png?month=2027-01")
+        self.assertEqual(Image.open(io.BytesIO(pic.content)).size,(1200,630))
+        self.assertEqual(guest.head(path).status_code,200)
+        self.post("sharing",{"scope":"calendar","enabled":False})
+        self.assertEqual(guest.get(path+"preview.png?month=2027-01").status_code,404)
 
     def test_catalog_and_private_collection(self):
         with patch("hub.catalog.lookup",return_value=[{"title":"Example","platform":"PS5","release":"2027"}]):

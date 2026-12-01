@@ -6,17 +6,16 @@ from functools import wraps
 from urllib.parse import urlsplit
 
 from django.conf import settings
-from django.contrib.auth import authenticate, login, logout
-from django.contrib.auth.models import User
+from django.contrib.auth import login, logout
 from django.core.exceptions import ValidationError
-from django.db import IntegrityError, transaction
+from django.db import transaction
 from django.http import Http404, JsonResponse
 from django.shortcuts import get_object_or_404, render
 from django.utils import timezone
 from django.utils.crypto import constant_time_compare, salted_hmac
 from django.views.decorators.cache import never_cache
 from django.views.decorators.csrf import ensure_csrf_cookie
-from django.views.decorators.http import require_GET
+from django.views.decorators.http import require_safe
 
 from . import catalog
 from .models import Attempt, Game, PlayPeriod, Recovery, Share
@@ -54,10 +53,10 @@ class RateLimit(Exception):
     pass
 
 
-def throttle(request, group, limit, seconds):
+def throttle(request, group, limit, seconds, *, identity=None):
     address = request.META.get("HTTP_X_REAL_IP") if settings.PUBLIC else None
     address = address or request.META.get("REMOTE_ADDR", "")
-    key = salted_hmac("limit", group + ":" + address).hexdigest()
+    key = salted_hmac("limit", group + ":" + (address if identity is None else identity)).hexdigest()
     now = timezone.now()
     with transaction.atomic():
         attempt = Attempt.objects.filter(pk=key).first()
@@ -92,36 +91,23 @@ def account(request, action):
     if action == "logout":
         logout(request)
         return {}
-    if action not in ("login", "register", "recover"):
-        raise Http404
-    throttle(request, action, 12 if action == "register" else 30, 600)
+    if action != "recover":
+        from .accounts import email_account
+        return email_account(request, action)
+    throttle(request, "legacy-recover", 12, 600)
     fields = request.fields
     username = string(fields, "username", 48, True).lower()
     password = string(fields, "password", 256, True, strip=False)
-    if action == "login":
-        user = authenticate(request, username=username, password=password)
-        if user is None:
-            raise ValidationError("Проверь логин и пароль.")
-        login(request, user)
-        return {}
-    if not re.fullmatch(r"[\w.-]{3,48}", username):
-        raise ValidationError("Логин — от 3 до 48 букв, цифр, точек, дефисов или подчёркиваний.")
     if len(password) < 10:
         raise ValidationError("Нужно хотя бы 10 символов в пароле.")
     with transaction.atomic():
-        if action == "register":
-            try:
-                user = User.objects.create_user(username=username, password=password)
-            except IntegrityError:
-                raise ValidationError("Этот логин уже занят.")
-        else:
-            supplied = string(fields, "code", 128, True)
-            recovery = Recovery.objects.filter(owner__username=username).select_related("owner").first()
-            if not recovery or not constant_time_compare(salted_hmac("recovery", supplied).hexdigest(), recovery.digest):
-                raise ValidationError("Проверь логин и резервный код.")
-            user = recovery.owner
-            user.set_password(password)
-            user.save(update_fields=["password"])
+        supplied = string(fields, "code", 128, True)
+        recovery = Recovery.objects.filter(owner__username=username).select_related("owner").first()
+        if not recovery or not constant_time_compare(salted_hmac("recovery", supplied).hexdigest(), recovery.digest):
+            raise ValidationError("Проверь ник и резервный код.")
+        user = recovery.owner
+        user.set_password(password)
+        user.save(update_fields=["password"])
         code = new_recovery(user)
     login(request, user)
     return {"recovery": code}
@@ -146,11 +132,22 @@ def game_data(game, scope="owner"):
 
 @never_cache
 @ensure_csrf_cookie
-@require_GET
+@require_safe
 def shell(request, token=None):
+    context = {}
     if token:
-        get_object_or_404(Share, token=token)
-    return render(request, "hub/index.html")
+        share = get_object_or_404(Share.objects.select_related("owner"), token=token)
+        if share.scope == "calendar":
+            from .previews import caption, month_start, snapshot
+            month = month_start(request.GET.get("month"))
+            _, description = caption(snapshot(share,month))
+            origin = settings.GAMEHUB_ORIGIN
+            query = "?month=" + month.strftime("%Y-%m")
+            path = "/s/" + token + "/"
+            context["social"] = {"title":"Игровой календарь · " + share.owner.username,
+                                 "description":description, "url":origin+path+query,
+                                 "image":origin+path+"preview.png"+query}
+    return render(request, "hub/index.html", context)
 
 
 @api(["GET"], public=True)
@@ -168,7 +165,7 @@ def state(request, token=None):
         return {"mode":"guest"}
     games = Game.objects.filter(owner=request.user).prefetch_related("periods")
     shares = Share.objects.filter(owner=request.user).values("scope","game_id","token")
-    return {"mode":"owner", "username":request.user.username, "games":[game_data(g) for g in games], "shares":list(shares)}
+    return {"mode":"owner", "username":request.user.username, "email":getattr(getattr(request.user,"verifiedaddress",None),"address",""), "games":[game_data(g) for g in games], "shares":list(shares)}
 
 
 def models_calendar_filter():

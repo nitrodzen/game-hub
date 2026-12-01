@@ -7,6 +7,11 @@ const labels = ["Не начата","Играю","Сюжет пройден","�
 const queues = ["В очереди","Следующая","Приоритет","Отложена","Кандидат"];
 const token = location.pathname.match(/^\/s\/([\w-]+)\/$/)?.[1];
 let state, view="library", query="", platform="", queue="", authMode="login", month=new Date(), timer;
+let pendingEmail="";
+let resetParts=location.hash.match(/^#reset\/([A-Za-z0-9_-]+)\/([A-Za-z0-9-]+)$/);
+if(resetParts)authMode="reset";
+const sharedMonth=new URLSearchParams(location.search).get("month");
+if(token && /^[1-9]\d{3}-(0[1-9]|1[0-2])$/.test(sharedMonth||""))month=new Date(sharedMonth+"-01T12:00:00");
 const owner = () => state.mode==="owner";
 const btn = (label, action, arg="", cls="quiet") => `<button type="button" class="${cls}" data-action="${action}" data-arg="${esc(arg)}">${esc(label)}</button>`;
 const img = (game, lazy=true) => game.cover ? `<img alt="" ${lazy?'loading="lazy"':''} decoding="async" referrerpolicy="no-referrer" src="${esc(game.cover)}">` : "";
@@ -36,14 +41,33 @@ function render(){
   document.title=(state.mode==="guest"?"Игровая полка":(view==="calendar"?"Календарь":"Полка")+" · "+state.username)+" | Game Hub";
   app.setAttribute("aria-busy","false");
   $("#nav").innerHTML=owner()?btn("Полка","view","library",view==="library"?"active":"quiet")+btn("Календарь","view","calendar",view==="calendar"?"active":"quiet"):"";
-  $("#account").innerHTML=owner()?`<span>${esc(state.username)}</span>${btn("Выйти","logout","","link")}`:token?'<a class="button" href="/">Мой Game Hub</a>':"";
-  if(state.mode==="guest"){auth();return;}
+  $("#account").innerHTML=owner()?`${btn(state.email?state.username:"Привязать почту","mailSettings","","quiet")}${btn("Выйти","logout","","link")}`:token?'<a class="button" href="/">Мой Game Hub</a>':"";
+  if(state.mode==="guest" || (resetParts && !token)){auth();return;}
   if(view==="calendar"){calendar();return;}
   library();
 }
 function auth(){
-  const title={login:"С возвращением",register:"Создать аккаунт",recover:"Восстановить доступ"}[authMode];
-  app.innerHTML=`<section class="auth"><div class="auth-art"><span class="credit">Hollow Knight · Team Cherry</span><h1>Твоя игровая полка</h1><p>Собери очередь игр, запланируй прохождение и отмечай каждую платину.</p></div><div class="auth-box"><h2>${title}</h2><form id="auth" class="stack"><label>Логин<input name="username" autocomplete="username" maxlength="48" required></label>${authMode==="recover"?'<label>Резервный код<input name="code" autocomplete="off" required></label>':""}<label>${authMode==="recover"?"Новый пароль":"Пароль"}<input name="password" type="password" autocomplete="${authMode==="login"?"current-password":"new-password"}" minlength="${authMode==="login"?1:10}" maxlength="256" placeholder="${authMode==="login"?"":"От 10 символов"}" required></label><p class="error" role="alert"></p><button class="primary">${{login:"Войти",register:"Зарегистрироваться",recover:"Сменить пароль"}[authMode]}</button></form><div class="actions">${authMode==="login"?btn("Создать аккаунт","auth","register","link")+btn("Забыл пароль","auth","recover","link"):btn("Вернуться ко входу","auth","login","link")}</div></div></section>`;
+  const titles={login:"С возвращением",register:"Создать аккаунт",verify:"Подтверди почту",forgot:"Забыл пароль?",sent:"Проверь почту",reset:"Новый пароль",recover:"Вход по резервному коду"};
+  const submitText={login:"Войти",register:"Получить код",verify:"Завершить регистрацию",forgot:"Получить ссылку",reset:"Сохранить пароль",recover:"Сменить пароль"};
+  const emailField='<label>Электронная почта<input type="email" name="email" maxlength="254" autocomplete="email" required></label>';
+  const loginField='<label>Почта или ник<input name="username" maxlength="254" autocomplete="username" required></label>';
+  const passwordField=(isNew)=>`<label>${isNew?"Новый пароль":"Пароль"}<input name="password" type="password" autocomplete="${isNew?"new-password":"current-password"}" minlength="${isNew?10:1}" maxlength="256" placeholder="${isNew?"От 10 символов":""}" required></label>`;
+  let fields="";
+  if(authMode==="login")fields=loginField+passwordField(false);
+  if(authMode==="register"||authMode==="forgot")fields=emailField;
+  if(authMode==="verify")fields=`<p class="muted">Если адрес свободен, код придёт на ${esc(pendingEmail)}. Он действует 10 минут.</p>${codeField()}<label>Ник · по желанию<input name="nickname" minlength="3" maxlength="48" autocomplete="nickname" placeholder="По умолчанию — имя до @"></label>`+passwordField(true);
+  if(authMode==="reset")fields=passwordField(true);
+  if(authMode==="recover")fields=loginField+'<label>Резервный код<input name="code" required autocomplete="off"></label>'+passwordField(true);
+  const links=authMode==="login"?btn("Создать аккаунт","auth","register","link")+btn("Забыл пароль","auth","forgot","link"):btn("Вернуться ко входу","auth","login","link")+(authMode==="forgot"?btn("У меня резервный код","auth","recover","link"):"")+(authMode==="verify"?btn("Получить новый код","resend","","link"):"");
+  app.innerHTML=`<section class="auth"><div class="auth-art"><span class="credit">Hollow Knight · Team Cherry</span><h1>Твоя игровая полка</h1><p>Собери очередь игр, запланируй прохождение и отмечай каждую платину.</p></div><div class="auth-box"><h2>${titles[authMode]}</h2>${authMode==="sent"?'<p>Если для этой почты есть аккаунт, мы отправили ссылку на 30 минут. Проверь также папку «Спам».</p>':`<form id="auth" class="stack">${fields}<p class="error" role="alert"></p><button class="primary">${submitText[authMode]}</button></form>`}<div class="actions">${links}</div></div></section>`;
+}
+function codeField(){
+  return '<label>Код из письма<input name="code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" placeholder="6 цифр" required></label>';
+}
+function mailSettings(confirm=false){
+  if(state.email){open("Почта аккаунта",`<p>${esc(state.email)} · подтверждена</p>`);return;}
+  const fields=confirm?`<p>Код отправлен на ${esc(pendingEmail)}, если адрес свободен. Он действует 10 минут.</p>${codeField()}`:'<label>Почта для восстановления<input type="email" name="email" required autocomplete="email"></label><label>Текущий пароль<input type="password" name="password" required autocomplete="current-password"></label>';
+  open("Привязать почту",`<form id="bindmail" data-confirm="${confirm}" class="stack">${fields}<p class="error" role="alert"></p><button class="primary">${confirm?"Подтвердить почту":"Получить код"}</button></form>`);
 }
 function card(g){
   return `<article class="game s${g.progress}" data-game="${g.id}"><div class="art"><span aria-hidden="true">✦</span>${img(g)}</div><div class="body"><div class="meta"><span>${esc(g.platform)}</span><span class="queue">${esc(g.queue||"")}</span></div><h3>${esc(g.title)}</h3><div class="progress"><span>${labels[g.progress]}</span>${owner()?`<input type="range" min="0" max="3" step="1" value="${g.progress}" aria-label="Прогресс — ${esc(g.title)}" aria-valuetext="${labels[g.progress]}" data-slider="${g.id}">`:""}</div>${g.deadline?`<small class="muted">⚑ До ${fmt(g.deadline)}</small>`:""}<div class="actions">${btn(owner()?"Изменить":"Подробнее","edit",g.id)}${owner()?btn("Ссылка","share","card:"+g.id,"link"):""}</div></div></article>`;
@@ -99,8 +123,10 @@ function sharing(arg){
   const item=state.shares.find(s=>s.scope===scope && s.game_id===game_id);
   const scopeName={card:"Карточка",library:"Полка",calendar:"Календарь"}[scope];
   const info={card:"Друг увидит игру, платформу, релиз, прогресс и срок прохождения.",library:"Друг увидит игры, очередь, платформы, релизы, прогресс и сроки всей коллекции.",calendar:"Друг увидит запланированные игры и сроки прохождения по дням."}[scope];
-  const url=item?location.origin+"/s/"+item.token+"/":"";
-  open("Поделиться · "+scopeName,`<div class="stack"><p>${info}</p><p class="muted">Просмотр по ссылке без регистрации. Личные заметки скрыты.</p>${item?`<label>Ссылка для просмотра<input readonly id="shareurl" value="${esc(url)}"></label><div class="actions">${btn("Скопировать","copy","","primary")}<a class="button" rel="noreferrer" target="_blank" href="${esc(url)}">Посмотреть</a>${btn("Отключить","disable",arg,"link danger")}</div>`:btn("Включить ссылку","enable",arg,"primary")}</div>`);
+  const monthQuery=scope==="calendar"?"?month="+dayKey(new Date(month.getFullYear(),month.getMonth(),1)).slice(0,7):"";
+  const base=item?location.origin+"/s/"+item.token+"/":"";
+  const url=base+monthQuery;
+  open("Поделиться · "+scopeName,`<div class="stack"><p>${info}</p><p class="muted">Просмотр по ссылке без регистрации. Личные заметки скрыты.</p>${item?`${scope==="calendar"?`<img class="share-preview" alt="Превью календаря для мессенджеров" src="${esc(base+"preview.png"+monthQuery)}">`:""}<label>Ссылка для просмотра<input readonly id="shareurl" value="${esc(url)}"></label><div class="actions">${btn("Скопировать","copy","","primary")}<a class="button" rel="noreferrer" target="_blank" href="${esc(url)}">Посмотреть</a>${btn("Отключить","disable",arg,"link danger")}</div>`:btn("Включить ссылку","enable",arg,"primary")}</div>`);
 }
 function dayGames(key){return state.games.filter(g=>g.periods?.some(([a,b])=>a<=key&&b>=key));}
 function calendar(){
@@ -137,8 +163,18 @@ document.addEventListener("submit",async e=>{
   const fields=Object.fromEntries(new FormData(form));
   try{
     if(form.id==="auth"){
-      const data=await api("account/"+authMode,fields);await refresh();
+      if(authMode==="reset" && resetParts){fields.uid=resetParts[1];fields.token=resetParts[2];}
+      const data=await api("account/"+authMode,fields);
+      if(authMode==="register"){pendingEmail=fields.email;authMode="verify";auth();return;}
+      if(authMode==="forgot"){authMode="sent";auth();return;}
+      if(authMode==="reset"){resetParts=null;history.replaceState(null,"",location.pathname);notice("Пароль обновлён");}
+      pendingEmail="";authMode="login";await refresh();
       if(data.recovery)open("Сохрани резервный код",`<div class="stack"><p>Он понадобится для восстановления без почты. Сохрани его отдельно от пароля.</p><code class="recovery">${esc(data.recovery)}</code>${btn("Сохранил","close","","primary")}</div>`);
+    }
+    if(form.id==="bindmail"){
+      const confirm=form.dataset.confirm==="true"; await api("account/"+(confirm?"bind-verify":"bind"),fields);
+      if(confirm){modal.close();pendingEmail="";await refresh();notice("Почта подтверждена");}
+      else{pendingEmail=fields.email;mailSettings(true);}
     }
     if(form.id==="editor"){
       fields.periods=[...form.querySelectorAll(".period")].map(r=>{const [a,b]=r.querySelectorAll("input");return [a.value,b.value||a.value];});
@@ -158,7 +194,9 @@ document.addEventListener("click",async e=>{
  const action=target.dataset.action, arg=target.dataset.arg, game=()=>state.games.find(g=>g.id===Number(arg));
  try{
   switch(action){
-    case "auth":authMode=arg;auth();break;
+    case "auth":if(resetParts){resetParts=null;history.replaceState(null,"",location.pathname);}authMode=arg;if(owner() && arg==="login")render();else auth();break;
+    case "mailSettings":mailSettings();break;
+    case "resend":await api("account/register",{email:pendingEmail});notice("Проверь почту");break;
     case "logout":await api("account/logout",{});query=platform=queue="";view="library";authMode="login";await refresh();break;
     case "close":modal.close();break;
     case "view":view=arg;render();break;
