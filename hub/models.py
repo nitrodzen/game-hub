@@ -56,3 +56,9 @@ class EmailChallenge(models.Model):
     digest = models.CharField(max_length=64)
     expires = models.DateTimeField()
     remaining = models.PositiveSmallIntegerField(default=5)
+
+
+class CoverThumbnail(models.Model):
+    game = models.OneToOneField(Game, on_delete=models.CASCADE)
+    source = models.URLField(max_length=500)
+    image = models.BinaryField()

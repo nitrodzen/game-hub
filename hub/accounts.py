@@ -3,16 +3,18 @@ import re
 import secrets
 from datetime import timedelta
 from smtplib import SMTPException
+from email.utils import make_msgid, parseaddr
 
 from django.conf import settings
 from django.contrib.auth import authenticate, login
 from django.contrib.auth.models import User
 from django.contrib.auth.tokens import default_token_generator
 from django.core.exceptions import ValidationError
-from django.core.mail import send_mail
+from django.core.mail import EmailMultiAlternatives
 from django.core.validators import validate_email
 from django.db import transaction
 from django.http import Http404
+from django.template.loader import render_to_string
 from django.utils import timezone
 from django.utils.crypto import constant_time_compare, salted_hmac
 from django.utils.encoding import force_bytes
@@ -22,9 +24,16 @@ from .models import EmailChallenge, Recovery, VerifiedAddress
 from .views import string, throttle
 
 
-def mail(address, subject, body):
+def mail(address, subject, body, *, instruction, action, lifetime, link=False):
     try:
-        send_mail(subject, body, settings.DEFAULT_FROM_EMAIL, [address])
+        sender = settings.DEFAULT_FROM_EMAIL
+        domain = parseaddr(sender)[1].rsplit("@", 1)[-1]
+        message = EmailMultiAlternatives(subject, body, sender, [address],
+                                         headers={"Message-ID": make_msgid(domain=domain)})
+        message.attach_alternative(render_to_string("hub/email.html", {
+            "instruction": instruction, "action": action, "lifetime": lifetime, "link": link,
+        }), "text/html")
+        message.send()
     except (OSError, SMTPException) as exc:
         raise ValidationError("Почта временно недоступна. Попробуй чуть позже.") from exc
 
@@ -89,7 +98,8 @@ def send_code(request, bind):
         try:
             reason = "привязки почты" if bind else "регистрации"
             mail(address, "Game Hub · Код подтверждения", f"Код для {reason} в Game Hub: {code}\n\n"
-                 "Введи его на сайте в течение 10 минут. Если ты не запрашивал код, письмо можно удалить.")
+                 "Введи его на сайте в течение 10 минут. Если ты не запрашивал код, письмо можно удалить.",
+                 instruction=f"Код для {reason} в Game Hub", action=code, lifetime="10 минут")
         except ValidationError:
             challenge.delete()
             raise
@@ -145,7 +155,8 @@ def request_reset(request):
         link = f"{settings.GAMEHUB_ORIGIN}/#reset/{uid}/{token}"
         mail(address, "Game Hub · Восстановление пароля",
              f"Чтобы задать новый пароль, открой ссылку:\n\n{link}\n\nСсылка действует 30 минут. "
-             "Если ты не запрашивал смену пароля, ничего делать не нужно.")
+             "Если ты не запрашивал смену пароля, ничего делать не нужно.",
+             instruction="Восстановление пароля Game Hub", action=link, lifetime="30 минут", link=True)
     return {"sent":True}
 
 

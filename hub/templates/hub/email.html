@@ -1,0 +1,12 @@
+<!doctype html><html lang="ru"><head><meta charset="utf-8"><title>{{ instruction }}</title></head>
+<body style="margin:0;background:#f3f4f6;color:#171923;font:16px/1.5 Arial,sans-serif">
+<div style="max-width:480px;margin:32px auto;padding:32px;background:#ffffff;border-radius:16px">
+<p style="margin:0 0 24px;font-weight:bold">Game Hub</p>
+<h1 style="font-size:23px;margin:0 0 16px">{{ instruction }}</h1>
+{% if link %}<p>Чтобы задать новый пароль, открой страницу восстановления.</p>
+<p style="margin:24px 0"><a style="display:inline-block;background:#242a22;color:white;padding:12px 20px;border-radius:8px" href="{{ action }}">Восстановить пароль</a></p>
+<p>Ссылка действует {{ lifetime }}.</p>
+{% else %}<p>Введи этот код на сайте. Он действует {{ lifetime }}.</p>
+<p style="font-size:30px;font-weight:bold;letter-spacing:5px;margin:20px 0">{{ action }}</p>{% endif %}
+<p style="font-size:14px;color:#515563;margin-top:24px">Если ты не запрашивал это письмо, никаких действий не требуется.</p>
+</div></body></html>

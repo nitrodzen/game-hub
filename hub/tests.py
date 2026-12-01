@@ -3,7 +3,7 @@ import re
 from unittest.mock import patch
 from PIL import Image
 from django.core import mail
-from .models import EmailChallenge, Recovery
+from .models import CoverThumbnail, EmailChallenge, Recovery
 from .views import new_recovery
 from django.contrib.auth.models import User
 from django.test import Client, TestCase
@@ -57,6 +57,10 @@ class ShelfTests(TestCase):
         data={"email":"fresh@example.org"}
         self.assertEqual(self.post("account/register",data,other).status_code,200)
         self.assertFalse(User.objects.filter(username="fresh").exists())
+        message=mail.outbox[-1]
+        self.assertEqual(len(message.to),1)
+        self.assertEqual(message.alternatives[0].mimetype,"text/html")
+        self.assertIn("@localhost>",message.extra_headers["Message-ID"])
         code=re.search(r"\b\d{6}\b",mail.outbox[-1].body)[0]
         self.assertEqual(self.post("account/verify",{"code":code,"password":"enough-characters"},Client()).status_code,400)
         self.assertEqual(self.post("account/verify",{"code":code,"password":"enough-characters"},other).status_code,200)
@@ -92,7 +96,12 @@ class ShelfTests(TestCase):
 
     def test_social_preview_and_revocation(self):
         card={"title":"Visible game","platform":"PC","deadline":"2027-01-11","note":"Hidden private note"}
-        self.post("games",card)
+        saved=self.post("games",card).json()["game"]
+        source="https://images.igdb.com/igdb/image/upload/t_cover_big/abc.jpg"
+        Game.objects.filter(pk=saved["id"]).update(cover=source)
+        buffer=io.BytesIO()
+        Image.new("RGB",(200,100),(240,17,110)).save(buffer,"PNG")
+        CoverThumbnail.objects.create(game_id=saved["id"],source=source,image=buffer.getvalue())
         self.post("games",{"title":"Another month","platform":"PS5","deadline":"2027-02-11"})
         t=self.post("sharing",{"scope":"calendar","enabled":True}).json()["token"]
         path=f"/s/{t}/"
@@ -103,7 +112,9 @@ class ShelfTests(TestCase):
         self.assertNotContains(page,'Another month')
         self.assertNotContains(page,'Hidden private note')
         pic=guest.get(path+"preview.png?month=2027-01")
-        self.assertEqual(Image.open(io.BytesIO(pic.content)).size,(1200,630))
+        with Image.open(io.BytesIO(pic.content)) as rendered:
+            self.assertEqual(rendered.size,(1600,840))
+            self.assertGreater(sum(n for n, rgb in rendered.getcolors(100000) if rgb==(240,17,110)),1000)
         self.assertEqual(guest.head(path).status_code,200)
         self.post("sharing",{"scope":"calendar","enabled":False})
         self.assertEqual(guest.get(path+"preview.png?month=2027-01").status_code,404)

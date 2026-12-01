@@ -17,8 +17,8 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.csrf import ensure_csrf_cookie
 from django.views.decorators.http import require_safe
 
-from . import catalog
-from .models import Attempt, Game, PlayPeriod, Recovery, Share
+from . import artwork, catalog
+from .models import Attempt, CoverThumbnail, Game, PlayPeriod, Recovery, Share
 
 QUEUES = ("В очереди", "Следующая", "Приоритет", "Отложена", "Кандидат")
 COVER_HOSTS = {"images.igdb.com", "shared.fastly.steamstatic.com", "www.rockstargames.com"}
@@ -200,6 +200,7 @@ def edit_game(request, pk=None):
         for key, limit in (("title",220),("platform",90),("note",1200),("release",100),("source_id",100)):
             if key in fields or (not pk and key in ("title","platform")):
                 setattr(game, key, string(fields, key, limit, key in ("title","platform")))
+        previous_cover = game.cover
         if "cover" in fields:
             game.cover = checked_cover(string(fields,"cover",500))
         if "progress" in fields:
@@ -214,6 +215,10 @@ def edit_game(request, pk=None):
         if "deadline" in fields:
             game.deadline = parse_day(fields["deadline"]) if fields["deadline"] else None
         game.save()
+        if game.cover != previous_cover:
+            CoverThumbnail.objects.filter(game=game).delete()
+            if game.cover:
+                transaction.on_commit(lambda: artwork.prepare_thumbnail(game.pk,game.cover))
         if "periods" in fields:
             periods = fields["periods"]
             if not isinstance(periods, list) or len(periods) > 160:

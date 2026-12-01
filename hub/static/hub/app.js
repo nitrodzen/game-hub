@@ -134,13 +134,20 @@ function calendar(){
   let cells='<div class="pad"></div>'.repeat((first.getDay()+6)%7);
   for(let n=1;n<=length;n++){
     const key=dayKey(new Date(y,m,n)), games=dayGames(key), deadlines=state.games.filter(g=>g.deadline===key);
-    cells+=`<button class="day${key===today?" today":""}" aria-label="${esc(fmt(key))}, игр: ${games.length}, сроков: ${deadlines.length}" data-action="day" data-arg="${key}"><span class="num">${n}</span>${games.slice(0,3).map(g=>`<span class="mini${g.cover?"":" no-cover"}">${img(g)}${esc(g.title)}</span>`).join("")}${games.length>3?`<span class="more">Ещё ${games.length-3}</span>`:""}${deadlines.length?`<span class="flag">⚑ ${esc(deadlines[0].title)}${deadlines.length>1?" +"+(deadlines.length-1):""}</span>`:""}</button>`;
+    const tiles=[...new Map([...games,...deadlines].map(g=>[g.id,g])).values()];
+    const artwork=tiles.slice(0,3).map(g=>{
+      const due=g.deadline===key;
+      return `<span class="date-art${g.cover?"":" no-cover"}" title="${esc(g.title)}${due?" · срок прохождения":""}">${img(g)}<span class="date-caption">${due?'<b aria-label="Срок прохождения">⚑</b> ':""}${esc(g.title)}</span></span>`;
+    }).join("");
+    cells+=`<button class="day${key===today?" today":""}" aria-label="${esc(fmt(key))}, игр: ${games.length}, сроков: ${deadlines.length}" data-action="day" data-arg="${key}"><span class="num">${n}</span>${artwork}${tiles.length>3?`<span class="more">Ещё ${tiles.length-3}</span>`:""}</button>`;
   }
   app.innerHTML=`<div class="heading"><div><h1>Календарь</h1><p class="sub">${owner()?"Игровые дни и сроки прохождения":esc(state.username)}</p></div>${owner()?btn("Поделиться","share","calendar"):""}</div><div class="sectionhead"><h2>${esc(monthTitle())}</h2><div class="actions">${btn("Назад","month","-1")}${btn("Сегодня","month","0")}${btn("Далее","month","1")}</div></div><div class="week">${["Пн","Вт","Ср","Чт","Пт","Сб","Вс"].map(x=>`<div>${x}</div>`).join("")}</div><div class="month">${cells}</div>`;
 }
 function day(key){
   const games=dayGames(key),deadlines=state.games.filter(g=>g.deadline===key);
-  const row=g=>owner()?btn(g.title+" · "+g.platform,"edit",g.id):`<p>${esc(g.title)} · ${esc(g.platform)}</p>`;
+  const row=g=>{const content=`<span class="day-thumb">${img(g,false)}</span><span>${esc(g.title)}<small>${esc(g.platform)}</small></span>`;
+    return owner()?`<button class="day-row" data-action="edit" data-arg="${g.id}">${content}</button>`:`<div class="day-row">${content}</div>`;
+  };
   open(fmt(key),`<div class="stack">${games.length?games.map(row).join(""):"<p>Свободный игровой день.</p>"}${deadlines.length?"<strong>Хочу пройти до этого дня</strong>"+deadlines.map(row).join(""):""}${owner()&&state.games.length?`<form id="schedule" class="stack" data-day="${key}"><label>Запланировать игру<select name="game">${state.games.map(g=>`<option value="${g.id}">${esc(g.title)} · ${esc(g.platform)}</option>`).join("")}</select></label><p class="error"></p><button class="primary">Добавить на этот день</button></form>`:""}</div>`);
 }
 document.addEventListener("error",event=>{if(event.target.tagName==="IMG")event.target.classList.add("missing");},true);
