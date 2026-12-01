@@ -82,6 +82,7 @@ class SteamAccount(models.Model):
     owner = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
     steam_id = models.CharField(max_length=17, unique=True)
     library = models.JSONField(default=list)
+    refresh_requested = models.BooleanField(default=True, db_default=True)
     updated = models.DateTimeField(null=True)
     attempted = models.DateTimeField(null=True)
     sync_error = models.CharField(max_length=200, blank=True)
@@ -97,4 +98,4 @@ class SteamStats(models.Model):
     checked = models.DateTimeField(null=True)
 
     class Meta:
-        constraints = [models.UniqueConstraint(fields=["account","app_id"], name="one_steam_game_per_account")]
+        indexes = [models.Index(fields=["account","app_id"], name="steam_account_app_idx")]

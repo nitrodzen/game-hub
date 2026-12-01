@@ -18,6 +18,7 @@ from django.views.decorators.csrf import ensure_csrf_cookie
 from django.views.decorators.http import require_safe
 
 from . import artwork, catalog, editions, planner
+from .steam_shelf import sync_saved_game
 from .models import Attempt, CoverThumbnail, Game, PlayPeriod, PlatformPreferences, Recovery, Share
 
 QUEUES = ("В очереди", "Следующая", "Приоритет", "Отложена", "Кандидат")
@@ -209,6 +210,7 @@ def checked_cover(value):
 def edit_game(request, pk=None):
     fields = request.fields
     info = {}
+    new_steam_link = None
     if fields.get("metadata") is True:
         title = string(fields, "title", 220, True)
         source = string(fields,"source_id",100)
@@ -223,6 +225,7 @@ def edit_game(request, pk=None):
             if Game.objects.filter(owner=request.user).count() >= 2000:
                 raise ValidationError("Достигнут предел коллекции.")
             game = Game(owner=request.user)
+        identity_before = (game.title, game.platform, game.source_id, game.cover)
         if pk and "title" in fields and fields["title"] != game.title:
             game.catalog_info = {}
             game.source_id = ""
@@ -257,6 +260,8 @@ def edit_game(request, pk=None):
         if game.start_override and (not game.deadline or game.start_override > game.deadline):
             raise ValidationError("Дата старта должна быть не позже срока прохождения.")
         game.save()
+        if not pk or identity_before != (game.title, game.platform, game.source_id, game.cover):
+            new_steam_link = sync_saved_game(game)
         if game.cover != previous_cover:
             CoverThumbnail.objects.filter(game=game).delete()
             if game.cover:
@@ -279,6 +284,12 @@ def edit_game(request, pk=None):
         planner.update_play_dates(game, was_tracking, previous_progress)
         if start != game.play_started:
             game.save(update_fields=["play_started"])
+    if new_steam_link:
+        from .steam import refresh_stats
+        try:
+            refresh_stats(new_steam_link)
+        except ValidationError:
+            pass  # The scheduled sync will retry. The card is already saved.
     windows = planner.calendar_ranges(list(Game.objects.filter(owner=request.user).prefetch_related("periods")))
     return {"game":game_data(game,window=windows.get(game.pk))}
 

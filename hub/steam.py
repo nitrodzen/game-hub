@@ -19,7 +19,8 @@ from django.utils import timezone
 from django.utils.crypto import constant_time_compare
 from django.views.decorators.http import require_GET
 
-from . import artwork, catalog, editions
+from . import artwork, catalog
+from .steam_shelf import reconcile
 from .models import Game, SteamAccount, SteamLinkRequest, SteamStats
 from .views import api, throttle
 
@@ -124,7 +125,7 @@ def web_api(method, **params):
 def refresh_library(account):
     now=timezone.now()
     claimed=SteamAccount.objects.filter(pk=account.pk).filter(Q(attempted__isnull=True)|
-        Q(attempted__lt=now-timedelta(seconds=60))).update(attempted=now)
+        Q(attempted__lt=now-timedelta(seconds=60))).update(attempted=now, refresh_requested=False)
     if not claimed:
         raise ValidationError("Библиотека уже обновлялась. Попробуй через минуту.")
     try:
@@ -136,28 +137,29 @@ def refresh_library(account):
                for g in data.get("games",[]) if g.get("appid") and g.get("name")]
         games.sort(key=lambda g:g["name"].casefold())
     except ValidationError as exc:
-        SteamAccount.objects.filter(pk=account.pk,attempted=now).update(sync_error=exc.messages[0])
+        SteamAccount.objects.filter(pk=account.pk,attempted=now).update(sync_error=exc.messages[0], refresh_requested=True)
         raise
-    by_id={g["id"]:g for g in games}
     with transaction.atomic():
         if not SteamAccount.objects.filter(pk=account.pk,attempted=now).update(library=games,updated=now,sync_error=""):
             return
-        stats=list(SteamStats.objects.filter(account=account))
-        for row in stats:
-            row.minutes=by_id.get(row.app_id,{}).get("minutes")
-        SteamStats.objects.bulk_update(stats,["minutes"])
+        reconcile(account, games, Game.objects.filter(owner_id=account.owner_id).only(
+            "pk", "platform", "source_id", "cover", "title"))
 
 
 def refresh_stats(stats):
     now=timezone.now()
-    if not SteamStats.objects.filter(pk=stats.pk).filter(Q(checked__isnull=True)|
-            Q(checked__lt=now-timedelta(minutes=2))).update(checked=now):
-        return
+    group = SteamStats.objects.filter(account_id=stats.account_id, app_id=stats.app_id)
+    with transaction.atomic():
+        if not group.filter(pk=stats.pk).filter(Q(checked__isnull=True) |
+                Q(checked__lt=now-timedelta(minutes=2))).exists():
+            return
+        group.update(checked=now)
     data=web_api("ISteamUserStats/GetPlayerAchievements",steamid=stats.account.steam_id,appid=stats.app_id)
     player=data.get("playerstats",{})
     if player.get("success") and isinstance(player.get("achievements"),list):
         items=player["achievements"]
-        SteamStats.objects.filter(pk=stats.pk,checked=now).update(total=len(items),unlocked=sum(a.get("achieved")==1 for a in items))
+        group.filter(checked=now).update(total=len(items),unlocked=sum(a.get("achieved")==1 for a in items))
+    return True
 
 
 def connection(request):
@@ -167,36 +169,6 @@ def connection(request):
         raise ValidationError("Сначала подключи Steam.") from None
 
 
-PC_LABELS = {"пк","pc","пк / vr","steam deck","linux","macos","windows"}
-
-
-def steam_app(game):
-    match=re.fullmatch(r"steam:([1-9]\d*)",game.source_id) or re.match(
-        r"https://shared\.fastly\.steamstatic\.com/store_item_assets/steam/apps/([1-9]\d*)/",game.cover)
-    return int(match[1]) if match else None
-
-
-def matches(account):
-    result,unidentified={},{}
-    for_title={}
-    for game in Game.objects.filter(owner=account.owner,steamstats__isnull=True).only("id","platform","source_id","cover","title"):
-        if game.platform.casefold() not in PC_LABELS:
-            continue
-        app_id=steam_app(game)
-        if app_id:
-            result.setdefault(app_id,game)
-        else:
-            title=editions.norm(game.title)
-            unidentified[title]=None if title in unidentified else game
-    for item in account.library:
-        title=editions.norm(item["name"])
-        for_title[title]=None if title in for_title else item["id"]
-    for title,game in unidentified.items():
-        if game and for_title.get(title):
-            result.setdefault(for_title[title],game)
-    return result
-
-
 @api(["GET"])
 def library(request):
     account=SteamAccount.objects.filter(owner=request.user).first()
@@ -204,12 +176,11 @@ def library(request):
         return {"connected":False,"configured":configured()}
     term=request.GET.get("q","").casefold()[:220]
     page=max(0,int(request.GET.get("page","0")))
-    candidates=matches(account)
-    linked=dict(account.steamstats_set.values_list("app_id","game_id"))
+    linked=dict(account.steamstats_set.order_by("game_id").values_list("app_id","game__title"))
     games=[g for g in account.library if term in g["name"].casefold()]
     if request.GET.get("matches")=="1":
-        games=[g for g in games if g["id"] in candidates or g["id"] in linked]
-    rows=[{**g,"linked":g["id"] in linked,"match":candidates[g["id"]].title if g["id"] in candidates else ""}
+        games=[g for g in games if g["id"] in linked]
+    rows=[{**g,"linked":g["id"] in linked,"match":linked.get(g["id"],"")}
           for g in games[page*40:page*40+40]]
     return {"connected":True,"configured":configured(),"steam_id":account.steam_id,"updated":account.updated,
             "error":account.sync_error,"count":len(account.library),"found":len(games),"games":rows}
@@ -234,13 +205,13 @@ def select_game(request):
             raise Http404
         stats=SteamStats.objects.filter(account=account,app_id=app_id).first()
         if not stats:
-            game=matches(account).get(app_id)
-            if not game:
-                if Game.objects.filter(owner=request.user).count()>=2000:
-                    raise ValidationError("Достигнут предел коллекции.")
-                game=Game.objects.create(owner=request.user,title=item["name"][:220],platform="ПК",
-                    source_id=f"steam:{app_id}",cover=f"https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/{app_id}/header.jpg")
-                transaction.on_commit(lambda: artwork.prepare_thumbnail(game.pk,game.cover))
+            if account.sync_error:
+                raise ValidationError(account.sync_error)
+            if Game.objects.filter(owner=request.user).count()>=2000:
+                raise ValidationError("Достигнут предел коллекции.")
+            game=Game.objects.create(owner=request.user,title=item["name"][:220],platform="ПК",
+                source_id=f"steam:{app_id}",cover=f"https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/{app_id}/header.jpg")
+            transaction.on_commit(lambda: artwork.prepare_thumbnail(game.pk,game.cover))
             stats=SteamStats.objects.create(account=account,game=game,app_id=app_id,minutes=item["minutes"])
     warning=""
     try:

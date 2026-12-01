@@ -16,8 +16,9 @@ class Command(BaseCommand):
         if not configured():
             return
         now=timezone.now()
-        due=SteamAccount.objects.filter(Q(updated__lt=now-timedelta(hours=12))|Q(updated__isnull=True)).filter(
-            Q(attempted__lt=now-timedelta(hours=1))|Q(attempted__isnull=True))
+        due=SteamAccount.objects.filter(Q(refresh_requested=True)|Q(updated__lt=now-timedelta(hours=12))|Q(updated__isnull=True)).filter(
+            Q(attempted__lt=now-timedelta(hours=1))|Q(attempted__isnull=True)|
+            Q(sync_error="",attempted__lt=now-timedelta(minutes=1)))
         libraries=achievements=unavailable=0
         for account in due.order_by(F("attempted").asc(nulls_first=True))[:12]:
             try:
@@ -29,8 +30,8 @@ class Command(BaseCommand):
             Q(checked__lt=now-timedelta(hours=6))|Q(checked__isnull=True))
         for stats in due_stats.order_by(F("checked").asc(nulls_first=True))[:40]:
             try:
-                refresh_stats(stats)
-                achievements+=1
+                if refresh_stats(stats):
+                    achievements+=1
             except ValidationError:
                 unavailable+=1
         self.stdout.write(f"Libraries: {libraries}. Achievement queries: {achievements}. Unavailable: {unavailable}.")

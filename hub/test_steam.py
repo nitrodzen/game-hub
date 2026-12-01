@@ -4,6 +4,8 @@ from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
 
 from django.contrib.auth.models import User
+from django.core.management import call_command
+from django.core.exceptions import ValidationError
 from django.test import Client, TestCase
 from django.utils import timezone
 
@@ -52,7 +54,8 @@ class SteamTests(TestCase):
             self.assertEqual(self.post("sync").status_code,400)
         rows=self.client.get("/api/steam/library/?matches=1").json()["games"]
         self.assertEqual([(r["id"],r["match"]) for r in rows],[(90,"Custom name")])
-        self.assertEqual(SteamStats.objects.count(),0)
+        self.assertEqual([(r["id"], r["linked"]) for r in rows], [(90, True)])
+        self.assertEqual(list(SteamStats.objects.values_list("game_id","minutes")), [(game.pk,125)])
         self.assertEqual(self.post("select",app_id=999).status_code,404)
         with patch.object(steam,"web_api",return_value=stats), patch.object(steam.artwork,"prepare_thumbnail"):
             for _ in range(2):
@@ -75,3 +78,62 @@ class SteamTests(TestCase):
         self.assertFalse(SteamStats.objects.exists())
         self.assertEqual(Game.objects.filter(owner=self.owner).count(),2)
         self.assertFalse(self.client.get("/api/steam/library/").json()["connected"])
+
+    def test_auto_sync_create_edit_and_background(self):
+        account=SteamAccount.objects.create(owner=self.owner,steam_id="76561198000000000")
+        games=[{"appid":100,"name":"First","playtime_forever":142},
+               {"appid":200,"name":"Second","playtime_forever":0},
+               {"appid":300,"name":"Second","playtime_forever":18}]
+        library={"response":{"game_count":3,"games":games}}
+        def save(pk=None, **data):
+            url="/api/games/" + (f"{pk}/" if pk else "")
+            result=self.client.post(url,data,content_type="application/json")
+            self.assertEqual(result.status_code,200,result.content)
+            return result.json()["game"]
+        pc=save(title="First",platform="ПК")
+        console=save(title="First",platform="PS5 Pro")
+        with patch.object(steam,"web_api",return_value=library):
+            self.post("sync")
+        self.assertEqual(list(SteamStats.objects.values_list("game_id","minutes")),[(pc["id"],142)])
+        achievements={"playerstats":{"success":True,"achievements":[{"achieved":1}]}}
+        with patch.object(steam,"web_api",return_value=achievements) as first_fetch:
+            copy=save(title="FIRST",platform="Steam Deck")
+            self.assertEqual(copy["steam"],{"minutes":142,"total":1,"unlocked":1})
+            first_fetch.assert_called_once_with("ISteamUserStats/GetPlayerAchievements",steamid=account.steam_id,appid=100)
+            ambiguous=save(title="Second",platform="ПК")
+            self.assertNotIn("steam",ambiguous)
+            explicit=save(ambiguous["id"],source_id="steam:300")
+            self.assertEqual(explicit["steam"]["minutes"],18)
+            missing=save(title="First",platform="ПК",source_id="steam:999")
+            self.assertNotIn("steam",missing)
+            self.assertNotIn("steam",save(copy["id"],platform="Xbox One"))
+            self.assertEqual(save(console["id"],platform="Linux")["steam"]["minutes"],142)
+            self.assertNotIn("steam",save(console["id"],title="Other title"))
+        account.refresh_from_db()
+        self.assertTrue(account.refresh_requested)
+        with patch.object(steam,"web_api",side_effect=ValidationError("Unavailable")):
+            copies=save(title="First",platform="ПК / VR")
+        self.assertEqual(copies["steam"]["minutes"],142)
+        SteamStats.objects.update(checked=None)
+        SteamAccount.objects.filter(pk=account.pk).update(attempted=timezone.now()-timedelta(minutes=3))
+        games.append({"appid":999,"name":"First 2026","playtime_forever":0})
+        called=[]
+        def provider(method,**kwargs):
+            if "GetOwnedGames" in method:
+                return library
+            called.append(kwargs["appid"])
+            return {"playerstats":{"success":True,"achievements":[{"achieved":1}]}}
+        with patch.object(steam,"configured",return_value=True), patch.object(steam,"web_api",side_effect=provider):
+            call_command("sync_steam",verbosity=0)
+        self.assertCountEqual(called,[100,300,999])
+        self.assertEqual(SteamStats.objects.get(game_id=copies["id"]).unlocked,1)
+        self.assertEqual(SteamStats.objects.get(game_id=missing["id"]).minutes,0)
+        self.assertFalse(SteamStats.objects.filter(game_id=console["id"]).exists())
+
+    def test_private_library_does_not_auto_attach_cached_game(self):
+        account=SteamAccount.objects.create(owner=self.owner,steam_id="76561198000000000",
+            library=[{"id":7,"name":"Private game","minutes":30}],sync_error="Private")
+        result=self.client.post("/api/games/",{"title":"Private game","platform":"ПК"},content_type="application/json")
+        self.assertEqual(result.status_code,200)
+        self.assertNotIn("steam",result.json()["game"])
+        self.assertFalse(SteamStats.objects.filter(account=account).exists())
