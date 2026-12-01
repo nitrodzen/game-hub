@@ -71,3 +71,30 @@ class CoverThumbnail(models.Model):
 class PlatformPreferences(models.Model):
     owner = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
     platforms = models.JSONField(default=list)
+
+class SteamLinkRequest(models.Model):
+    owner = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    state = models.CharField(max_length=64)
+    expires = models.DateTimeField()
+
+
+class SteamAccount(models.Model):
+    owner = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    steam_id = models.CharField(max_length=17, unique=True)
+    library = models.JSONField(default=list)
+    updated = models.DateTimeField(null=True)
+    attempted = models.DateTimeField(null=True)
+    sync_error = models.CharField(max_length=200, blank=True)
+
+
+class SteamStats(models.Model):
+    account = models.ForeignKey(SteamAccount, on_delete=models.CASCADE)
+    game = models.OneToOneField(Game, on_delete=models.CASCADE)
+    app_id = models.PositiveBigIntegerField()
+    minutes = models.PositiveIntegerField(null=True)
+    unlocked = models.PositiveIntegerField(null=True)
+    total = models.PositiveIntegerField(null=True)
+    checked = models.DateTimeField(null=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["account","app_id"], name="one_steam_game_per_account")]

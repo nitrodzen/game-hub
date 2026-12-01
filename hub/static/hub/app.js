@@ -20,13 +20,13 @@ const dayKey = (d) => `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0
 const fmt = s => s ? new Intl.DateTimeFormat("ru",{day:"numeric",month:"short",year:"numeric"}).format(new Date(s+"T12:00:00")) : "";
 const monthTitle = () => new Intl.DateTimeFormat("ru",{month:"long",year:"numeric"}).format(month);
 function notice(text){$("#notice").textContent=text; clearTimeout(timer);timer=setTimeout(()=>$("#notice").textContent="",4500);}
-async function api(path, body){
+async function api(path, body, queryParams){
   const options={credentials:"same-origin",headers:{Accept:"application/json"}};
   if(body!==undefined){
     const csrf=document.cookie.split("; ").find(x=>x.startsWith("csrftoken="))?.slice(10);
     options.method="POST";options.headers["Content-Type"]="application/json";options.headers["X-CSRFToken"]=csrf||"";options.body=JSON.stringify(body);
   }
-  const res=await fetch("/api/"+path+"/",options);
+  const res=await fetch("/api/"+path+"/"+(queryParams?"?"+new URLSearchParams(queryParams):""),options);
   const data=await res.json().catch(()=>({}));
   if(!res.ok) throw Error(data.error||`Запрос не выполнен (${res.status}). Обнови страницу и попробуй снова.`);
   return data;
@@ -69,8 +69,42 @@ function mailSettings(confirm=false){
   const fields=confirm?`<p>Код отправлен на ${esc(pendingEmail)}, если адрес свободен. Он действует 10 минут.</p>${codeField()}`:'<label>Почта для восстановления<input type="email" name="email" required autocomplete="email"></label><label>Текущий пароль<input type="password" name="password" required autocomplete="current-password"></label>';
   open("Привязать почту",`<form id="bindmail" data-confirm="${confirm}" class="stack">${fields}<p class="error" role="alert"></p><button class="primary">${confirm?"Подтвердить почту":"Получить код"}</button></form>`);
 }
+function steamSummary(stats){
+  const bits=["Steam"];
+  if(stats.minutes!=null)bits.push((stats.minutes/60).toLocaleString("ru",{maximumFractionDigits:1})+" ч");
+  if(stats.total>0)bits.push("Достижения "+stats.unlocked+"/"+stats.total);
+  return bits.join(" · ");
+}
+let steamPage=0,steamMatches=false,steamSequence=0,steamSearchTimer;
+async function steamPanel(){
+  steamPage=0;steamMatches=false;
+  open("Steam",'<div id="steamBody" class="stack"><p>Загружаем…</p></div>');
+  const body=$("#steamBody");
+  try{
+    const data=await api("steam/library");
+    if(!body.isConnected||!modal.open)return;
+    if(!data.connected){
+      body.innerHTML=`<p>Подключи профиль, чтобы выбрать игры для полки и синхронизировать часы и достижения. Подтверждение откроется на сайте Steam.</p>${btn("Подключить Steam","steamConnect","","primary")}`;
+      return;
+    }
+    body.innerHTML=`<p><a class="steam-profile" rel="noreferrer" target="_blank" href="https://steamcommunity.com/profiles/${esc(data.steam_id)}/">Мой профиль Steam ↗</a></p><p id="steamStatus" class="muted" role="status"></p><div class="actions">${btn("Обновить библиотеку","steamSync")}${btn("Отключить","steamConfirmUnlink","","link")}</div><label>Поиск в библиотеке<input id="steamSearch" type="search" maxlength="220" placeholder="Название игры"></label><button type="button" class="chip" data-action="steamMatches" aria-pressed="false">Уже на моей полке</button><div id="steamRows" class="results"></div><div id="steamPages" class="actions"></div>`;
+    showSteamRows(data);
+  }catch(err){if(body.isConnected)body.textContent=err.message;}
+}
+function showSteamRows(data){
+  const rows=$("#steamRows");if(!rows)return;
+  $("#steamStatus").textContent=data.error || (data.updated?"Игр в Steam · "+data.count+" · Обновлено "+new Date(data.updated).toLocaleString("ru"):"Нажми «Обновить библиотеку». Игровая информация в Steam должна быть открыта.");
+  rows.innerHTML=data.games.map(g=>`<div class="steam-row"><span>${esc(g.name)}${g.match?`<small>На полке · ${esc(g.match)}</small>`:""}</span>${g.linked?btn("Обновить прогресс","steamSelect",g.id,"link"):btn(g.match?"Связать":"На полку","steamSelect",g.id)}</div>`).join("") || (data.updated?"Совпадений нет.":"");
+  $("#steamPages").innerHTML=(steamPage?btn("Назад","steamPage","-1"):"")+(data.found>(steamPage+1)*40?btn("Далее","steamPage","1"):"");
+}
+async function steamRows(){
+  const field=$("#steamSearch");if(!field)return;
+  const seq=++steamSequence;
+  const data=await api("steam/library",undefined,{q:field.value,page:steamPage,matches:steamMatches?"1":"0"});
+  if(field.isConnected&&seq===steamSequence)showSteamRows(data);
+}
 function card(g){
-  return `<article class="game s${g.progress}" data-game="${g.id}" ${owner()?'draggable="true" tabindex="0" aria-description="Перетащи карточку или нажми Alt и стрелку для перемещения"':""}><div class="art"><span aria-hidden="true">✦</span>${img(g)}</div><div class="body"><div class="meta">${platformLabel(g.platform)}<span class="queue">${esc(g.queue||"")}</span></div><h3>${esc(g.title)}</h3>${g.release?`<small class="release">${esc(g.release)}</small>`:""}<div class="progress"><span>${labels[g.progress]}</span>${owner()?`<input type="range" min="0" max="3" step="1" value="${g.progress}" aria-label="Прогресс — ${esc(g.title)}" aria-valuetext="${labels[g.progress]}" data-slider="${g.id}">`:""}</div>${g.deadline?`<small class="muted">⚑ ${g.automatic?.[0]?fmt(g.automatic[0])+" — ":"До "}${fmt(g.deadline)}</small>`:""}<div class="actions">${btn(owner()?"Изменить":"Подробнее","edit",g.id)}${owner()?btn("Ссылка","share","card:"+g.id,"link"):""}</div></div></article>`;
+  return `<article class="game s${g.progress}" data-game="${g.id}" ${owner()?'draggable="true" tabindex="0" aria-description="Перетащи карточку или нажми Alt и стрелку для перемещения"':""}><div class="art"><span aria-hidden="true">✦</span>${img(g)}</div><div class="body"><div class="meta">${platformLabel(g.platform)}<span class="queue">${esc(g.queue||"")}</span></div><h3>${esc(g.title)}</h3>${g.steam?`<small class="muted">${steamSummary(g.steam)}</small>`:""}${g.release?`<small class="release">${esc(g.release)}</small>`:""}<div class="progress"><span>${labels[g.progress]}</span>${owner()?`<input type="range" min="0" max="3" step="1" value="${g.progress}" aria-label="Прогресс — ${esc(g.title)}" aria-valuetext="${labels[g.progress]}" data-slider="${g.id}">`:""}</div>${g.deadline?`<small class="muted">⚑ ${g.automatic?.[0]?fmt(g.automatic[0])+" — ":"До "}${fmt(g.deadline)}</small>`:""}<div class="actions">${btn(owner()?"Изменить":"Подробнее","edit",g.id)}${owner()?btn("Ссылка","share","card:"+g.id,"link"):""}</div></div></article>`;
 }
 const commonPlatforms=["ПК","ПК / VR","PS5","PS5 Pro","PS4","Xbox Series X|S","Xbox One","Switch","Switch 2","Steam Deck","macOS","Linux"];
 const families={"PS5 Pro":"PS5","ПК / VR":"ПК","Xbox Series":"Xbox Series X|S"};
@@ -102,7 +136,7 @@ function chip(label,action,value,selected){
 function library(){
   const solo=state.mode==="card",title=owner()?"Моя полка":solo?"Карточка игры":"Полка · "+state.username;
   const platforms=owner()?state.platforms:uniq(state.games.map(g=>g.platform));
-  app.innerHTML=`<div class="heading"><div><h1>${esc(title)}</h1><p class="sub">${solo?esc(state.username):"Игр в коллекции · "+state.games.length}</p></div>${owner()?`<div class="actions">${btn("Поделиться","share","library")}${btn("＋ Добавить игру","add","","primary")}</div>`:""}</div>
+  app.innerHTML=`<div class="heading"><div><h1>${esc(title)}</h1><p class="sub">${solo?esc(state.username):"Игр в коллекции · "+state.games.length}</p></div>${owner()?`<div class="actions">${btn("Steam","steam")}${btn("Поделиться","share","library")}${btn("＋ Добавить игру","add","","primary")}</div>`:""}</div>
   ${solo?"":`<div class="platformbar" aria-label="Фильтр по платформе">${chip("Все","filterPlatform","",!platform)}${platforms.map(p=>chip(p,"filterPlatform",p,p===platform)).join("")}${owner()?btn("Мои платформы","platformSettings","","link"):""}</div>
   <div class="tools"><input type="search" id="search" aria-label="Поиск по полке" placeholder="Найти игру…" value="${esc(query)}"><select id="queue" aria-label="Очередь"><option value="">Вся очередь</option>${queues.map(q=>opt(q,queue)).join("")}</select></div>`}<div id="list"></div>`;
   renderList();
@@ -284,6 +318,7 @@ function day(key){
 }
 document.addEventListener("error",event=>{if(event.target.tagName==="IMG")event.target.classList.add("missing");},true);
 document.addEventListener("input",e=>{
+  if(e.target.id==="steamSearch"){steamPage=0;clearTimeout(steamSearchTimer);steamSearchTimer=setTimeout(()=>steamRows().catch(err=>notice(err.message)),200);}
   if(e.target.id==="search"){query=e.target.value;renderList();}
   if(e.target.name==="start_override"){
     const f=e.target.form;f.manualStart=!!e.target.value;
@@ -350,6 +385,18 @@ document.addEventListener("click",async e=>{
  try{
   switch(action){
     case "auth":if(resetParts){resetParts=null;history.replaceState(null,"",location.pathname);}authMode=arg;if(owner() && arg==="login")render();else auth();break;
+    case "steam":await steamPanel();break;
+    case "steamConnect":{target.disabled=true;try{const data=await api("steam/start",{});location.assign(data.url);}finally{target.disabled=false;}break;}
+    case "steamSync":{
+      target.disabled=true;$("#steamStatus").textContent="Запрашиваем библиотеку Steam…";
+      try{await api("steam/sync",{});await refresh();await steamRows();}
+      catch(err){if($("#steamStatus"))$("#steamStatus").textContent=err.message;}
+      finally{target.disabled=false;}break;}
+    case "steamMatches":steamMatches=!steamMatches;steamPage=0;target.setAttribute("aria-pressed",steamMatches);await steamRows();break;
+    case "steamPage":steamPage=Math.max(0,steamPage+Number(arg));await steamRows();break;
+    case "steamSelect":{target.disabled=true;try{const data=await api("steam/select",{app_id:Number(arg)});await refresh();await steamRows();notice(data.warning||"Данные Steam сохранены");}finally{target.disabled=false;}break;}
+    case "steamConfirmUnlink":open("Отключить Steam?",`<div class="stack"><p>Синхронизация остановится. Игры останутся на полке, импортированные часы и достижения будут удалены.</p><div class="actions">${btn("Оставить","steam")}${btn("Отключить Steam","steamUnlink","","danger")}</div></div>`);break;
+    case "steamUnlink":await api("steam/unlink",{});modal.close();await refresh();notice("Steam отключён");break;
     case "mailSettings":mailSettings();break;
     case "resend":await api("account/register",{email:pendingEmail});notice("Проверь почту");break;
     case "logout":await api("account/logout",{});query=platform=queue="";view="library";authMode="login";await refresh();break;
@@ -479,5 +526,12 @@ document.addEventListener("keydown",e=>{
   }
 });
 
-refresh().catch(err=>{app.textContent=err.message;app.setAttribute("aria-busy","false");});
+refresh().then(async()=>{
+  if(token||!location.hash.startsWith("#steam"))return;
+  const result=location.hash.slice(1);
+  history.replaceState(null,"",location.pathname);
+  const messages={"steam-linked":"Профиль Steam подтверждён","steam-login":"Войди в Game Hub и подключи Steam ещё раз.","steam-cancel":"Подключение отменено","steam-expired":"Подтверди Steam ещё раз: срок запроса истёк или подпись не прошла проверку.","steam-conflict":"Этот профиль уже подключён к аккаунту Game Hub.","steam-unavailable":"Steam не ответил. Попробуй подключиться ещё раз."};
+  if(owner()){await steamPanel();if(result==="steam-linked")$('[data-action="steamSync"]')?.click();}
+  if(messages[result])notice(messages[result]);
+}).catch(err=>{app.textContent=err.message;app.setAttribute("aria-busy","false");});
 })();

@@ -1,0 +1,9 @@
+[Unit]
+Description=Refresh Steam data for linked Game Hub accounts
+After=docker.service network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/game-hub
+ExecStart=/usr/bin/docker compose exec -T web python manage.py sync_steam
+TimeoutStartSec=10min

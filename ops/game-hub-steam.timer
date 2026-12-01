@@ -1,0 +1,10 @@
+[Unit]
+Description=Schedule Game Hub Steam synchronization
+
+[Timer]
+OnBootSec=5min
+OnUnitInactiveSec=15min
+Unit=game-hub-steam.service
+
+[Install]
+WantedBy=timers.target

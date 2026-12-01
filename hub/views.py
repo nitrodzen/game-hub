@@ -127,6 +127,9 @@ def game_data(game, scope="owner", window=None):
         data["automatic"] = [iso(window[0]),iso(window[1])] if window else None
         data["periods"] = [[iso(period.start),iso(period.end)] for period in game.periods.all()]
     if scope == "owner":
+        stats = getattr(game,"steamstats",None)
+        if stats:
+            data["steam"] = {"minutes":stats.minutes,"unlocked":stats.unlocked,"total":stats.total}
         data["start_override"] = iso(game.start_override)
         data["catalog_info"] = game.catalog_info
         data["source_id"] = game.source_id
@@ -175,7 +178,7 @@ def state(request, token=None):
                 "games":[game_data(g, share.scope,windows.get(g.pk)) for g in games]}
     if not request.user.is_authenticated:
         return {"mode":"guest"}
-    games = list(Game.objects.filter(owner=request.user).prefetch_related("periods"))
+    games = list(Game.objects.filter(owner=request.user).select_related("steamstats").prefetch_related("periods"))
     windows = planner.calendar_ranges(games)
     shares = Share.objects.filter(owner=request.user).values("scope","game_id","token")
     preferences = PlatformPreferences.objects.filter(owner=request.user).first()
