@@ -1,13 +1,14 @@
-"""Server-side adapter for the Twitch app token and IGDB v4 API."""
+"""Server-side game lookup via IGDB or Steam's public PC storefront."""
 
 import hashlib
 import json
 import os
 import re
 from datetime import datetime, timezone
+from html.parser import HTMLParser
 from http.client import HTTPException
 from urllib.error import HTTPError, URLError
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from django.core.cache import cache
@@ -142,17 +143,127 @@ def _upcoming():
     return list(unique.values())
 
 
+class _SteamSearchRows(HTMLParser):
+    """Read only app IDs, visible title/date and the capsule from result rows."""
+
+    def __init__(self):
+        super().__init__()
+        self.cards = []
+        self.row = None
+        self.field = None
+
+    def handle_starttag(self, tag, attrs):
+        attrs = dict(attrs)
+        classes = (attrs.get("class") or "").split()
+        if tag == "a" and "search_result_row" in classes:
+            app = attrs.get("data-ds-appid") or ""
+            if re.fullmatch(r"[1-9][0-9]{0,9}", app):
+                self.row = {"title": "", "release": "", "cover": "", "platform": "ПК",
+                            "source_id": "steam:" + app}
+            return
+        if self.row is None:
+            return
+        if tag == "span" and "title" in classes:
+            self.field = "title"
+        elif tag == "div" and "search_released" in classes:
+            self.field = "release"
+        elif tag == "img" and not self.row["cover"]:
+            path = urlsplit(attrs.get("src") or "").path
+            app = self.row["source_id"].split(":")[1]
+            pattern = rf"/store_item_assets/steam/apps/{app}/(?:[A-Za-z0-9_-]+/)?[A-Za-z0-9_-]+\.jpg"
+            if re.fullmatch(pattern, path):
+                self.row["cover"] = "https://shared.fastly.steamstatic.com" + path
+
+    def handle_data(self, text):
+        if self.row and self.field:
+            self.row[self.field] += text
+
+    def handle_endtag(self, tag):
+        if self.row is None:
+            return
+        if (tag, self.field) in (("span", "title"), ("div", "release")):
+            self.row[self.field] = " ".join(self.row[self.field].split())
+            self.field = None
+        if tag == "a":
+            if self.row["title"]:
+                self.cards.append(self.row)
+            self.row = self.field = None
+
+
+_short_months = "jan feb mar apr may jun jul aug sep oct nov dec".split()
+
+
+def _steam_date(label):
+    # Steam's display string is the precision the publisher chose to disclose.
+    full = re.fullmatch(r"([a-zA-Z]+) (\d{1,2}), (\d{4})", label)
+    if full and full[1][:3].lower() in _short_months:
+        month = _short_months.index(full[1][:3].lower()) + 1
+        day = datetime(int(full[3]), month, int(full[2])).date()
+        return day, day.strftime("%d.%m.%Y")
+    month_year = re.fullmatch(r"([a-zA-Z]+) (\d{4})", label)
+    if month_year and month_year[1][:3].lower() in _short_months:
+        month = _short_months.index(month_year[1][:3].lower())
+        return None, f"{_months[month]} {month_year[2]}"
+    quarter = re.fullmatch(r"Q([1-4]) (\d{4})", label)
+    if quarter:
+        return None, f"{quarter[1]} квартал {quarter[2]}"
+    if label.casefold() in {"coming soon", "to be announced", "tba"}:
+        return None, ""
+    return None, label
+
+
+def _steam(phrase):
+    params = {"infinite": 1, "start": 0, "count": 24, "category1": 998, "os": "win",
+              "l": "english", "cc": "US"}
+    if phrase:
+        params["term"] = phrase
+    else:
+        params["filter"] = "popularcomingsoon"
+    url = "https://store.steampowered.com/search/results/?" + urlencode(params)
+    payload = _read(Request(url, headers={"Accept": "application/json"}))
+    if not payload.get("success"):
+        raise CatalogUnavailable("Магазин Steam временно недоступен")
+    parser = _SteamSearchRows()
+    parser.feed(payload["results_html"])
+    parser.close()
+    if not parser.cards and int(payload.get("total_count", 0)) > 0:
+        raise CatalogUnavailable("Не удалось прочитать результаты Steam")
+    today = datetime.now(timezone.utc).date()
+    results = []
+    for card in parser.cards:
+        day, card["release"] = _steam_date(card["release"])
+        if phrase or day is None or day >= today:
+            results.append((day, card))
+    if not phrase:
+        results.sort(key=lambda result: (result[0] is None, result[0]))
+    return [card for _, card in results]
+
+
+_upstream_errors = (CatalogUnavailable, HTTPError, URLError, HTTPException, OSError,
+                    ValueError, TypeError, KeyError, AttributeError, OverflowError)
+
+
 def lookup(query=""):
     """Search for a game or list upcoming releases, one card per platform."""
     phrase = " ".join(query.split())[:120]
-    key = "igdb:lookup:v1:" + hashlib.sha256(phrase.casefold().encode()).hexdigest()
-    cards = cache.get(key)
-    if cards is not None:
+    digest = hashlib.sha256(phrase.casefold().encode()).hexdigest()
+    igdb = bool(os.environ.get("IGDB_CLIENT_ID") and os.environ.get("IGDB_CLIENT_SECRET"))
+    for backend in (("igdb", "steam") if igdb else ("steam",)):
+        key = f"catalog:{backend}:v2:{digest}"
+        cards = cache.get(key)
+        if cards is not None:
+            return cards
+        if backend == "igdb" and cache.get("catalog:igdb:backoff"):
+            continue
+        try:
+            if backend == "igdb":
+                cards = _search(phrase) if phrase else _upcoming()
+            else:
+                cards = _steam(phrase)
+        except _upstream_errors as exc:
+            if backend == "igdb":
+                cache.set("catalog:igdb:backoff", True, 60)
+                continue
+            raise CatalogUnavailable("Каталог временно недоступен") from exc
+        cache.set(key, cards, 900 if phrase else 3600)
         return cards
-    try:
-        cards = _search(phrase) if phrase else _upcoming()
-    except (HTTPError, URLError, HTTPException, OSError, ValueError, TypeError,
-            KeyError, AttributeError, OverflowError) as exc:
-        raise CatalogUnavailable("Каталог временно недоступен") from exc
-    cache.set(key, cards, 900 if phrase else 3600)
-    return cards

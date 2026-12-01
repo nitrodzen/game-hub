@@ -6,7 +6,7 @@
 
 Python 3.12 и зависимости из `requirements.txt`. Задайте случайный `GAMEHUB_SECRET`, создайте каталог `data` или укажите свой через `GAMEHUB_DATA`. Выполните `python manage.py migrate`, `python manage.py collectstatic --noinput` и `python manage.py runserver 127.0.0.1:8000`. Проверки запускаются командой `python manage.py test`.
 
-Для Docker Compose создайте закрытый файл `.env` с `GAMEHUB_SECRET`, `GAMEHUB_HOSTS` и `GAMEHUB_HTTPS=1`. Для поиска и ближайших релизов нужны `IGDB_CLIENT_ID` и `IGDB_CLIENT_SECRET` от Twitch. Данные и обложки предоставляет [IGDB](https://www.igdb.com/). Ручное добавление работает автономно.
+Для Docker Compose создайте закрытый файл `.env` с `GAMEHUB_SECRET`, `GAMEHUB_HOSTS` и `GAMEHUB_HTTPS=1`. Для поиска и ближайших релизов нужны `IGDB_CLIENT_ID` и `IGDB_CLIENT_SECRET` от Twitch. Данные и обложки предоставляет [IGDB](https://www.igdb.com/). При недоступности IGDB поиск и ближайшие релизы доступны из каталога Steam для ПК. Ручное добавление работает автономно.
 
 Каталог `/srv/game-hub/data` должен быть доступен UID 10001. Соберите образ командой `docker compose build`, примените миграции через `docker compose run --rm web python manage.py migrate`, затем запустите `docker compose up -d`. HTTPS-прокси направляет запросы на локальный порт 18741, заменяет заголовки Host, X-Real-IP и X-Forwarded-Proto и ограничивает размер тела запроса. Для общего хостинга отключите журналирование секретных ссылок. Секреты, персональные коллекции, данные и копии базы держите вне репозитория.
 

@@ -235,6 +235,18 @@ def edit_game(request, pk=None):
 
 
 @api(["POST"])
+def schedule_day(request, pk):
+    day = parse_day(request.fields.get("day"))
+    with transaction.atomic():
+        game = get_object_or_404(Game, owner=request.user, pk=pk)
+        if not game.periods.filter(start__lte=day, end__gte=day).exists():
+            if game.periods.count() >= 160:
+                raise ValidationError("Максимум 160 периодов на игру.")
+            game.periods.create(start=day, end=day)
+    return {}
+
+
+@api(["POST"])
 def delete_game(request, pk):
     get_object_or_404(Game, owner=request.user, pk=pk).delete()
     return {}

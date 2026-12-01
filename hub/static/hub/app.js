@@ -75,7 +75,7 @@ function addPeriod(a="",b=""){
 }
 let hits=[],catalogSeq=0,catalogTimer;
 function add(){
-  open("Добавить игру",`<div class="stack"><label>Поиск в IGDB<input type="search" id="lookup" maxlength="100" placeholder="Название игры…" autofocus></label><strong id="resultsTitle">Ближайшие релизы</strong><div id="results" class="results" aria-live="polite"></div><div class="actions">${btn("Добавить вручную","manual")}</div><small class="muted">Данные и обложки · IGDB</small></div>`);
+  open("Добавить игру",`<div class="stack"><label>Поиск игр<input type="search" id="lookup" maxlength="100" placeholder="Название игры…" autofocus></label><strong id="resultsTitle">Ближайшие релизы</strong><div id="results" class="results" aria-live="polite"></div><div class="actions">${btn("Добавить вручную","manual")}</div><small class="muted">Данные и обложки · IGDB / Steam</small></div>`);
   searchCatalog();
 }
 async function searchCatalog(){
@@ -86,7 +86,7 @@ async function searchCatalog(){
     const res=await fetch("/api/catalog/?q="+encodeURIComponent(term));const data=await res.json();
     if(seq!==catalogSeq||!$("#results")||field.value.trim()!==term)return;
     hits=data.results||[];
-    $("#results").innerHTML=hits.map((g,i)=>`<button type="button" class="result" data-action="pick" data-arg="${i}"><span class="thumb">${img(g)}</span><span>${esc(g.title)}<small>${esc(g.platform)} · ${esc(g.release||"Дата не объявлена")}</small></span></button>`).join("");
+    $("#results").innerHTML=hits.map((g,i)=>`<button type="button" class="result" data-action="pick" data-arg="${i}"><span class="thumb">${img(g)}</span><span>${esc(g.title)}<small>${esc(g.platform)} · ${esc(g.release||"Дата не объявлена")} · ${g.source_id?.startsWith("steam:")?"Steam":"IGDB"}</small></span></button>`).join("");
     if(!hits.length)$("#results").textContent=data.error|| (data.unavailable?"Каталог временно недоступен. Игру можно добавить вручную.":"Совпадений пока нет.");
   }catch{if(seq===catalogSeq&&$("#results"))$("#results").textContent="Не удалось загрузить каталог.";}
 }
@@ -94,7 +94,7 @@ function sharing(arg){
   const [scope,id]=arg.split(":"), game_id=Number(id)||null;
   const item=state.shares.find(s=>s.scope===scope && s.game_id===game_id);
   const scopeName={card:"Карточка",library:"Полка",calendar:"Календарь"}[scope];
-  const info={card:"Друг увидит игру, платформу, релиз, прогресс и срок прохождения.",library:"Друг увидит игры, очередь, платформы, прогресс и сроки всей коллекции.",calendar:"Друг увидит запланированные игры и сроки прохождения по дням."}[scope];
+  const info={card:"Друг увидит игру, платформу, релиз, прогресс и срок прохождения.",library:"Друг увидит игры, очередь, платформы, релизы, прогресс и сроки всей коллекции.",calendar:"Друг увидит запланированные игры и сроки прохождения по дням."}[scope];
   const url=item?location.origin+"/s/"+item.token+"/":"";
   open("Поделиться · "+scopeName,`<div class="stack"><p>${info}</p><p class="muted">Просмотр по ссылке без регистрации. Личные заметки скрыты.</p>${item?`<label>Ссылка для просмотра<input readonly id="shareurl" value="${esc(url)}"></label><div class="actions">${btn("Скопировать","copy","","primary")}<a class="button" rel="noreferrer" target="_blank" href="${esc(url)}">Посмотреть</a>${btn("Отключить","disable",arg,"link danger")}</div>`:btn("Включить ссылку","enable",arg,"primary")}</div>`);
 }
@@ -143,7 +143,7 @@ document.addEventListener("submit",async e=>{
     }
     if(form.id==="schedule"){
       const g=state.games.find(g=>g.id===Number(fields.game)), key=form.dataset.day;
-      if(!g.periods.some(([a,b])=>a<=key&&key<=b))await api("games/"+g.id,{periods:[...g.periods,[key,key]]});
+      await api("games/"+g.id+"/schedule",{day:key});
       await refresh();day(key);
     }
   }catch(err){const box=form.querySelector(".error");if(box)box.textContent=err.message;else notice(err.message);}
