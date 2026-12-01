@@ -69,11 +69,24 @@ function mailSettings(confirm=false){
   const fields=confirm?`<p>Код отправлен на ${esc(pendingEmail)}, если адрес свободен. Он действует 10 минут.</p>${codeField()}`:'<label>Почта для восстановления<input type="email" name="email" required autocomplete="email"></label><label>Текущий пароль<input type="password" name="password" required autocomplete="current-password"></label>';
   open("Привязать почту",`<form id="bindmail" data-confirm="${confirm}" class="stack">${fields}<p class="error" role="alert"></p><button class="primary">${confirm?"Подтвердить почту":"Получить код"}</button></form>`);
 }
-function steamSummary(stats){
-  const bits=["Steam"];
+function sourceSummary(name,stats){
+  const bits=[name];
   if(stats.minutes!=null)bits.push((stats.minutes/60).toLocaleString("ru",{maximumFractionDigits:1})+" ч");
-  if(stats.total>0)bits.push("Достижения "+stats.unlocked+"/"+stats.total);
+  if(stats.total>0&&stats.unlocked!=null)bits.push("Достижения "+stats.unlocked+"/"+stats.total);
   return bits.join(" · ");
+}
+function gameStats(g){
+  const sources={...(g.steam?{steam:g.steam}:{}),...g.services};
+  const names={steam:"Steam",xbox:"Xbox",psn:"PlayStation"};
+  return Object.entries(sources).map(([id,stats])=>`<small class="muted">${esc(sourceSummary(names[id]||id,stats))}</small>`).join("");
+}
+async function connections(){
+  const data=await api("connections");
+  const ps=data.accounts.find(row=>row.provider==="psn");
+  const xbox=data.accounts.find(row=>row.provider==="xbox");
+  const xboxRow=xbox?`<strong>${esc(xbox.handle)}</strong><small>${esc(xbox.error||(xbox.updated?"Обновлено "+new Date(xbox.updated).toLocaleString("ru"):"Первая синхронизация в очереди"))}</small>${btn("Обновить","xboxSync")}${btn("Отключить","disconnectPlatform","xbox","link")}`
+    :data.xbox_ready?btn("Подключить Xbox","xboxStart"):"<small>Ожидает настройки доступа</small>";
+  open("Игровые аккаунты",`<div class="stack"><div><h3>ПК</h3>${btn("Steam","steam")}</div><div><h3>Xbox</h3>${xboxRow}</div><div><h3>PlayStation</h3>${ps?`<strong>${esc(ps.handle)}</strong><small>${esc(ps.error||(ps.updated?"Обновлено "+new Date(ps.updated).toLocaleString("ru"):"В очереди на синхронизацию"))}</small>${btn("Отключить","disconnectPlatform","psn","link")}`:`<form id="psnStart" class="stack"><label>PSN Online ID<input name="handle" required maxlength="32" autocomplete="off"></label><small>Публичные трофеи по играм с полки через <a href="https://psray.net/" target="_blank" rel="noreferrer">PSRay</a>.</small><button>Подключить PlayStation</button><p class="error"></p></form>`}</div></div>`);
 }
 let steamPage=0,steamMatches=false,steamSequence=0,steamSearchTimer;
 async function steamPanel(){
@@ -104,7 +117,7 @@ async function steamRows(){
   if(field.isConnected&&seq===steamSequence)showSteamRows(data);
 }
 function card(g){
-  return `<article class="game s${g.progress}" data-game="${g.id}" ${owner()?'draggable="true" tabindex="0" aria-description="Перетащи карточку или нажми Alt и стрелку для перемещения"':""}><div class="art"><span aria-hidden="true">✦</span>${img(g)}</div><div class="body"><div class="meta">${platformLabel(g.platform)}<span class="queue">${esc(g.queue||"")}</span></div><h3>${esc(g.title)}</h3>${g.steam?`<small class="muted">${steamSummary(g.steam)}</small>`:""}${g.release?`<small class="release">${esc(g.release)}</small>`:""}<div class="progress"><span>${labels[g.progress]}</span>${owner()?`<input type="range" min="0" max="3" step="1" value="${g.progress}" aria-label="Прогресс — ${esc(g.title)}" aria-valuetext="${labels[g.progress]}" data-slider="${g.id}">`:""}</div>${g.deadline?`<small class="muted">⚑ ${g.automatic?.[0]?fmt(g.automatic[0])+" — ":"До "}${fmt(g.deadline)}</small>`:""}<div class="actions">${btn(owner()?"Изменить":"Подробнее","edit",g.id)}${owner()?btn("Ссылка","share","card:"+g.id,"link"):""}</div></div></article>`;
+  return `<article class="game s${g.progress}" data-game="${g.id}" ${owner()?'draggable="true" tabindex="0" aria-description="Перетащи карточку или нажми Alt и стрелку для перемещения"':""}><div class="art"><span aria-hidden="true">✦</span>${img(g)}</div><div class="body"><div class="meta">${platformLabel(g.platform)}<span class="queue">${esc(g.queue||"")}</span></div><h3>${esc(g.title)}</h3>${gameStats(g)}${g.release?`<small class="release">${esc(g.release)}</small>`:""}<div class="progress"><span>${labels[g.progress]}</span>${owner()?`<input type="range" min="0" max="3" step="1" value="${g.progress}" aria-label="Прогресс — ${esc(g.title)}" aria-valuetext="${labels[g.progress]}" data-slider="${g.id}">`:""}</div>${g.deadline?`<small class="muted">⚑ ${g.automatic?.[0]?fmt(g.automatic[0])+" — ":"До "}${fmt(g.deadline)}</small>`:""}<div class="actions">${btn(owner()?"Изменить":"Подробнее","edit",g.id)}${owner()?btn("Ссылка","share","card:"+g.id,"link"):""}</div></div></article>`;
 }
 const commonPlatforms=["ПК","ПК / VR","PS5","PS5 Pro","PS4","Xbox Series X|S","Xbox One","Switch","Switch 2","Steam Deck","macOS","Linux"];
 const families={"PS5 Pro":"PS5","ПК / VR":"ПК","Xbox Series":"Xbox Series X|S"};
@@ -136,7 +149,7 @@ function chip(label,action,value,selected){
 function library(){
   const solo=state.mode==="card",title=owner()?"Моя полка":solo?"Карточка игры":"Полка · "+state.username;
   const platforms=owner()?state.platforms:uniq(state.games.map(g=>g.platform));
-  app.innerHTML=`<div class="heading"><div><h1>${esc(title)}</h1><p class="sub">${solo?esc(state.username):"Игр в коллекции · "+state.games.length}</p></div>${owner()?`<div class="actions">${btn("Steam","steam")}${btn("Поделиться","share","library")}${btn("＋ Добавить игру","add","","primary")}</div>`:""}</div>
+  app.innerHTML=`<div class="heading"><div><h1>${esc(title)}</h1><p class="sub">${solo?esc(state.username):"Игр в коллекции · "+state.games.length}</p></div>${owner()?`<div class="actions">${btn("Аккаунты","connections")}${btn("Поделиться","share","library")}${btn("＋ Добавить игру","add","","primary")}</div>`:""}</div>
   ${solo?"":`<div class="platformbar" aria-label="Фильтр по платформе">${chip("Все","filterPlatform","",!platform)}${platforms.map(p=>chip(p,"filterPlatform",p,p===platform)).join("")}${owner()?btn("Мои платформы","platformSettings","","link"):""}</div>
   <div class="tools"><input type="search" id="search" aria-label="Поиск по полке" placeholder="Найти игру…" value="${esc(query)}"><select id="queue" aria-label="Очередь"><option value="">Вся очередь</option>${queues.map(q=>opt(q,queue)).join("")}</select></div>`}<div id="list"></div>`;
   renderList();
@@ -223,7 +236,7 @@ function editor(g={}){
   if(!owner()){
     open(g.title,`<div class="stack"><div class="art">${img(g,false)}</div><p>${platformLabel(g.platform)} · ${labels[g.progress]}</p>${g.release?`<p>Релиз · ${esc(g.release)}</p>`:""}${g.deadline?`<p>Пройти до ${fmt(g.deadline)}</p>`:""}</div>`);return;
   }
-  open(g.id?"Карточка игры":"Новая карточка",`<form id="editor" class="stack"><label>Название<input name="title" maxlength="220" required value="${esc(g.title)}"></label>${g.steam?`<small class="muted">${steamSummary(g.steam)}</small>`:""}<fieldset><legend>Платформа</legend><div class="edition-choices chips"></div><small class="edition-source muted"></small><details class="override"><summary>Другие платформы и ручной выбор</summary><div class="other-editions chips"></div><label>Название платформы<input id="customPlatform" maxlength="90" placeholder="Например, PS5 Pro"></label></details><input type="hidden" name="platform"></fieldset><details class="release-field" ${g.release?"open":""}><summary>Дата релиза</summary><input name="release" aria-label="Дата релиза" maxlength="100" value="${esc(g.release)}"></details><label>Очередь<select name="queue">${queues.map(q=>opt(q,g.queue||queues[0])).join("")}</select></label><div class="two"><label>Начать с<input type="date" name="start_override" max="${esc(g.deadline)}" value="${esc(g.start_override||g.automatic?.[0])}" ${g.deadline?"":"disabled"}></label><label>Пройти до<input type="date" name="deadline" value="${esc(g.deadline)}"></label></div><div><small class="muted">Старт считается по дедлайнам игр на этой платформе. Дату можно передвинуть вручную.</small> <button type="button" class="link reset-start" data-action="autoStart" ${g.start_override?"":"hidden"}>Вернуть автостарт</button></div><label>Личная заметка<textarea name="note" maxlength="1200">${esc(g.note)}</textarea></label>${g.periods?.length?`<details><summary>Сохранённые игровые дни</summary><div id="periods" class="stack"></div></details>`:""}<p class="error" role="alert"></p><div class="actions"><button class="primary">Сохранить</button>${g.id?btn("Удалить игру","confirmDelete",g.id,"link danger"):""}</div></form>`);
+  open(g.id?"Карточка игры":"Новая карточка",`<form id="editor" class="stack"><label>Название<input name="title" maxlength="220" required value="${esc(g.title)}"></label>${gameStats(g)}<fieldset><legend>Платформа</legend><div class="edition-choices chips"></div><small class="edition-source muted"></small><details class="override"><summary>Другие платформы и ручной выбор</summary><div class="other-editions chips"></div><label>Название платформы<input id="customPlatform" maxlength="90" placeholder="Например, PS5 Pro"></label></details><input type="hidden" name="platform"></fieldset><details class="release-field" ${g.release?"open":""}><summary>Дата релиза</summary><input name="release" aria-label="Дата релиза" maxlength="100" value="${esc(g.release)}"></details><label>Очередь<select name="queue">${queues.map(q=>opt(q,g.queue||queues[0])).join("")}</select></label><div class="two"><label>Начать с<input type="date" name="start_override" max="${esc(g.deadline)}" value="${esc(g.start_override||g.automatic?.[0])}" ${g.deadline?"":"disabled"}></label><label>Пройти до<input type="date" name="deadline" value="${esc(g.deadline)}"></label></div><div><small class="muted">Старт считается по дедлайнам игр на этой платформе. Дату можно передвинуть вручную.</small> <button type="button" class="link reset-start" data-action="autoStart" ${g.start_override?"":"hidden"}>Вернуть автостарт</button></div><label>Личная заметка<textarea name="note" maxlength="1200">${esc(g.note)}</textarea></label>${g.periods?.length?`<details><summary>Сохранённые игровые дни</summary><div id="periods" class="stack"></div></details>`:""}<p class="error" role="alert"></p><div class="actions"><button class="primary">Сохранить</button>${g.id?btn("Удалить игру","confirmDelete",g.id,"link danger"):""}</div></form>`);
   const form=$("#editor");
   form.dataset.id=g.id||"";form.dataset.cover=g.cover||"";form.dataset.source=g.source_id||"";
   form.manualStart=!!g.start_override;
@@ -343,6 +356,11 @@ document.addEventListener("submit",async e=>{
   e.preventDefault();const form=e.target,submit=e.submitter;if(submit)submit.disabled=true;
   const fields=Object.fromEntries(new FormData(form));
   try{
+    if(form.id==="psnStart"){
+      const info=await api("psn/start",fields);
+      open("Подтверди профиль PlayStation",`<form id="psnVerify" class="stack"><p>Добавь этот код во временный текстовый блок публичного профиля <a href="https://psray.net/profile/${encodeURIComponent(info.handle)}" target="_blank" rel="noreferrer">PSRay · ${esc(info.handle)}</a> и сохрани изменения. Можно также указать код в разделе «О себе» PSN и дождаться обновления PSRay.</p><code>${esc(info.marker)}</code><p>Код действует час. После проверки его можно удалить.</p><button>Проверить код</button><p class="error"></p></form>`);
+    }
+    if(form.id==="psnVerify"){await api("psn/confirm",{});await connections();notice("Профиль PlayStation подключён");}
     if(form.id==="auth"){
       if(authMode==="reset" && resetParts){fields.uid=resetParts[1];fields.token=resetParts[2];}
       const data=await api("account/"+authMode,fields);
@@ -385,6 +403,12 @@ document.addEventListener("click",async e=>{
  try{
   switch(action){
     case "auth":if(resetParts){resetParts=null;history.replaceState(null,"",location.pathname);}authMode=arg;if(owner() && arg==="login")render();else auth();break;
+    case "connections":await connections();break;
+    case "xboxSync":await api("xbox/sync",{});await connections();notice("Обновление в очереди");break;
+    case "xboxStart":{const data=await api("xbox/start",{});location.assign(data.url);break;}
+    case "xboxConfirm":await api("xbox/confirm",{confirmation:arg});await connections();break;
+    case "disconnectPlatform":open("Отключить профиль?",`<p>Данные источника исчезнут из карточек. Сами игры останутся на полке.</p>${btn("Отмена","connections")}${btn("Отключить","disconnectConfirmed",arg,"danger")}`);break;
+    case "disconnectConfirmed":await api("connections/"+arg+"/unlink",{});await refresh();await connections();break;
     case "steam":await steamPanel();break;
     case "steamConnect":{target.disabled=true;try{const data=await api("steam/start",{});location.assign(data.url);}finally{target.disabled=false;}break;}
     case "steamSync":{
@@ -527,6 +551,15 @@ document.addEventListener("keydown",e=>{
 });
 
 refresh().then(async()=>{
+  if(!token&&owner()&&location.hash.startsWith("#xbox")){
+    const confirm=location.hash==="#xbox-confirm";
+    history.replaceState(null,"",location.pathname);
+    if(confirm){
+      const data=await api("xbox/confirm");
+      open("Подключить Xbox?",`<p>Добавить прогресс профиля <strong>${esc(data.handle)}</strong> на твою полку?</p>${btn("Отмена","connections")}${btn("Да, это мой профиль","xboxConfirm",data.confirmation,"primary")}`);
+    }else{await connections();notice("Подтверди вход в Xbox ещё раз.");}
+    return;
+  }
   if(token||!location.hash.startsWith("#steam"))return;
   const result=location.hash.slice(1);
   history.replaceState(null,"",location.pathname);

@@ -5,6 +5,7 @@ from django.core.management.base import BaseCommand
 from django.db.models import F, Q
 from django.utils import timezone
 
+from hub.platform_sync import refresh_due
 from hub.models import SteamAccount, SteamStats
 from hub.steam import configured, refresh_library, refresh_stats
 
@@ -13,6 +14,7 @@ class Command(BaseCommand):
     help = "Refresh linked Steam libraries and achievements in bounded batches."
 
     def handle(self, *args, **options):
+        refresh_due()
         if not configured():
             return
         now=timezone.now()

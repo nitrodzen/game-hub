@@ -99,3 +99,21 @@ class SteamStats(models.Model):
 
     class Meta:
         indexes = [models.Index(fields=["account","app_id"], name="steam_account_app_idx")]
+
+
+class PlatformLibrary(models.Model):
+    owner = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    provider = models.CharField(max_length=16)
+    external_id = models.CharField(max_length=80)
+    handle = models.CharField(max_length=100)
+    credential = models.TextField(blank=True)
+    games = models.JSONField(default=list)
+    updated = models.DateTimeField(null=True)
+    attempted = models.DateTimeField(null=True)
+    error = models.CharField(max_length=200, blank=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["owner", "provider"], name="one_library_per_provider"),
+            models.UniqueConstraint(fields=["provider", "external_id"], name="one_owner_per_platform_id"),
+        ]

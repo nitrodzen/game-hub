@@ -18,6 +18,7 @@ from django.views.decorators.csrf import ensure_csrf_cookie
 from django.views.decorators.http import require_safe
 
 from . import artwork, catalog, editions, planner
+from .platform_sync import shelf_family, shelf_index
 from .steam_shelf import sync_saved_game
 from .models import Attempt, CoverThumbnail, Game, PlayPeriod, PlatformPreferences, Recovery, Share
 
@@ -184,7 +185,14 @@ def state(request, token=None):
     shares = Share.objects.filter(owner=request.user).values("scope","game_id","token")
     preferences = PlatformPreferences.objects.filter(owner=request.user).first()
     platforms = preferences.platforms if preferences else sorted({game.platform for game in games})
-    return {"mode":"owner", "platforms": platforms, "username":request.user.username, "email":getattr(getattr(request.user,"verifiedaddress",None),"address",""), "games":[game_data(g,window=windows.get(g.pk)) for g in games], "shares":list(shares)}
+    index = shelf_index(request.user)
+    cards = []
+    for game in games:
+        card = game_data(game, window=windows.get(game.pk))
+        sources = index.get((shelf_family(game.platform), editions.norm(game.title)), {})
+        card["services"] = {name:stats for name,stats in sources.items() if stats}
+        cards.append(card)
+    return {"mode":"owner", "platforms": platforms, "username":request.user.username, "email":getattr(getattr(request.user,"verifiedaddress",None),"address",""), "games":cards, "shares":list(shares)}
 
 
 def models_calendar_filter():
