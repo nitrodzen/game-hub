@@ -92,3 +92,9 @@ main:has(.month){width:min(97%,1800px);margin:0 auto;min-height:0;flex:1;display
 @media(max-width:670px){.deck:has(>:nth-child(2)) .date-art{width:89%;height:61%;left:2%;top:1%}.deck:has(>:nth-child(2)) .date-art:nth-child(2){left:8%;top:36%}.deck:has(>:nth-child(3)) .date-art{height:44%}.deck:has(>:nth-child(3)) .date-art:nth-child(2){left:5%;top:27%}.deck:has(>:nth-child(3)) .date-art:nth-child(3){left:8%;top:54%}}
 .steam-profile{color:var(--lime)}.steam-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 0;border-bottom:1px solid var(--line)}
 .steam-row>span{min-width:0;overflow-wrap:anywhere}.steam-row small{display:block;color:var(--muted)}.steam-row button{flex:none;padding:6px 10px}
+
+.psn-steps {display:grid;gap:18px;margin:0;padding-inline-start:1.75rem}
+.psn-steps li {padding-inline-start:4px}
+.psn-steps li::marker {color:var(--lime);font-weight:bold}
+.psn-steps p {margin:5px 0 9px;line-height:1.45}
+.psn-steps input {width:23ch;max-width:100%;font-family:monospace}

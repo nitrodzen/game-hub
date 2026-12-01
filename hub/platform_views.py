@@ -15,10 +15,18 @@ from .platform_sync import cipher, xbox_api
 from .views import api, throttle
 
 
+def pending_psn(request):
+    pending = request.session.get("psn_challenge", [])
+    if len(pending) == 4 and pending[0] == request.user.pk and pending[3] > time.time():
+        return pending
+    return None
+
+
 @api(["GET"])
 def accounts(request):
     rows = PlatformLibrary.objects.filter(owner=request.user).values("provider", "handle", "updated", "error")
-    return {"accounts":list(rows), "xbox_ready":bool(os.getenv("GAMEHUB_XBL_PUBLIC") and os.getenv("GAMEHUB_XBL_SECRET"))}
+    pending = pending_psn(request)
+    return {"psn_pending_handle":pending[1] if pending else "", "accounts":list(rows), "xbox_ready":bool(os.getenv("GAMEHUB_XBL_PUBLIC") and os.getenv("GAMEHUB_XBL_SECRET"))}
 
 
 @api(["POST"])
@@ -99,9 +107,12 @@ def unlink(request, provider):
 def psn_start(request):
     throttle(request, "psn-start", 10, 3600, identity=str(request.user.pk))
     handle = request.fields.get("handle")
-    record = psray.profile(handle)
-    if record.get("is_profile_public") is not True:
-        raise ValidationError("Для синхронизации нужен открытый профиль в PSRay.")
+    if not isinstance(handle, str) or not re.fullmatch(r"[a-zA-Z0-9_-]{2,32}", handle.strip()):
+        raise ValidationError("Введи свой PSN Online ID.")
+    handle = handle.strip()
+    pending = pending_psn(request)
+    if pending and pending[1].casefold() == handle.casefold():
+        return {"marker":pending[2], "handle":pending[1]}
     marker = "GH-" + secrets.token_hex(8)
     request.session["psn_challenge"] = [request.user.pk, handle, marker, time.time()+3600]
     return {"marker":marker,"handle":handle}
@@ -110,8 +121,8 @@ def psn_start(request):
 @api(["POST"])
 def psn_confirm(request):
     throttle(request,"psn-confirm",12,3600,identity=str(request.user.pk))
-    pending = request.session.get("psn_challenge",[])
-    if len(pending)!=4 or pending[0]!=request.user.pk or pending[3]<time.time():
+    pending = pending_psn(request)
+    if not pending:
         raise ValidationError("Запроси новый код для профиля PlayStation.")
     record = psray.profile(pending[1])
     fields = [record.get("about_me")]

@@ -85,8 +85,8 @@ async function connections(){
   const ps=data.accounts.find(row=>row.provider==="psn");
   const xbox=data.accounts.find(row=>row.provider==="xbox");
   const xboxRow=xbox?`<strong>${esc(xbox.handle)}</strong><small>${esc(xbox.error||(xbox.updated?"Обновлено "+new Date(xbox.updated).toLocaleString("ru"):"Первая синхронизация в очереди"))}</small>${btn("Обновить","xboxSync")}${btn("Отключить","disconnectPlatform","xbox","link")}`
-    :data.xbox_ready?btn("Подключить Xbox","xboxStart"):"<small>Ожидает настройки доступа</small>";
-  open("Игровые аккаунты",`<div class="stack"><div><h3>ПК</h3>${btn("Steam","steam")}</div><div><h3>Xbox</h3>${xboxRow}</div><div><h3>PlayStation</h3>${ps?`<strong>${esc(ps.handle)}</strong><small>${esc(ps.error||(ps.updated?"Обновлено "+new Date(ps.updated).toLocaleString("ru"):"В очереди на синхронизацию"))}</small>${btn("Отключить","disconnectPlatform","psn","link")}`:`<form id="psnStart" class="stack"><label>PSN Online ID<input name="handle" required maxlength="32" autocomplete="off"></label><small>Публичные трофеи по играм с полки через <a href="https://psray.net/" target="_blank" rel="noreferrer">PSRay</a>.</small><button>Подключить PlayStation</button><p class="error"></p></form>`}</div></div>`);
+    :data.xbox_ready?btn("Подключить Xbox","xboxStart"):"";
+  open("Игровые аккаунты",`<div class="stack"><div><h3>ПК</h3>${btn("Steam","steam")}</div>${xboxRow ? `<div><h3>Xbox</h3>${xboxRow}</div>` : ""}<div><h3>PlayStation</h3>${ps?`<strong>${esc(ps.handle)}</strong><small>${esc(ps.error||(ps.updated?"Обновлено "+new Date(ps.updated).toLocaleString("ru"):"В очереди на синхронизацию"))}</small>${btn("Отключить","disconnectPlatform","psn","link")}`:`<form id="psnStart" class="stack"><label>PSN Online ID<input name="handle" required maxlength="32" value="${esc(data.psn_pending_handle)}" autocomplete="off"></label><small>Публичные трофеи по играм с полки через <a href="https://psray.net/" target="_blank" rel="noreferrer">PSRay</a>.</small><button>${data.psn_pending_handle?"Продолжить подключение":"Получить код"}</button><p class="error"></p></form>`}</div></div>`);
 }
 let steamPage=0,steamMatches=false,steamSequence=0,steamSearchTimer;
 async function steamPanel(){
@@ -358,7 +358,20 @@ document.addEventListener("submit",async e=>{
   try{
     if(form.id==="psnStart"){
       const info=await api("psn/start",fields);
-      open("Подтверди профиль PlayStation",`<form id="psnVerify" class="stack"><p>Добавь этот код во временный текстовый блок публичного профиля <a href="https://psray.net/profile/${encodeURIComponent(info.handle)}" target="_blank" rel="noreferrer">PSRay · ${esc(info.handle)}</a> и сохрани изменения. Можно также указать код в разделе «О себе» PSN и дождаться обновления PSRay.</p><code>${esc(info.marker)}</code><p>Код действует час. После проверки его можно удалить.</p><button>Проверить код</button><p class="error"></p></form>`);
+      open("Подключение PlayStation", `<form id="psnVerify" class="stack">
+        <ol class="psn-steps">
+          <li><strong>Добавь код в профиль Sony</strong>
+            <p><a href="https://www.playstation.com/acct/management" target="_blank" rel="noreferrer">Открыть настройки Sony ↗</a> → Profile → About (О себе) → Edit. Добавь код в конец описания и сохрани.</p>
+            <div class="actions"><input id="psnCode" aria-label="Код для профиля Sony" readonly value="${esc(info.marker)}">${btn("Скопировать код","copyPsn")}</div>
+          </li>
+          <li><strong>Обнови трофеи в PSRay</strong>
+            <p><a href="https://psray.net/sync?lang=en" target="_blank" rel="noreferrer">Открыть синхронизацию ↗</a>. В поле PSN ID введи <b>${esc(info.handle)}</b>, нажми <b>Submit</b> и дождись <b>Completed</b>.</p>
+          </li>
+          <li><strong>Вернись сюда</strong><p>После подтверждения код можно убрать из профиля Sony.</p>
+            <button class="primary">Проверить код</button>
+          </li>
+        </ol>
+        <p class="error" role="status"></p></form>`);
     }
     if(form.id==="psnVerify"){await api("psn/confirm",{});await connections();notice("Профиль PlayStation подключён");}
     if(form.id==="auth"){
@@ -403,6 +416,12 @@ document.addEventListener("click",async e=>{
  try{
   switch(action){
     case "auth":if(resetParts){resetParts=null;history.replaceState(null,"",location.pathname);}authMode=arg;if(owner() && arg==="login")render();else auth();break;
+    case "copyPsn":{
+      const input=$("#psnCode");
+      try { await navigator.clipboard.writeText(input.value); target.textContent="Скопировано"; }
+      catch { input.focus(); input.select(); target.textContent="Скопируй выделенный код"; }
+      break;
+    }
     case "connections":await connections();break;
     case "xboxSync":await api("xbox/sync",{});await connections();notice("Обновление в очереди");break;
     case "xboxStart":{const data=await api("xbox/start",{});location.assign(data.url);break;}

@@ -57,6 +57,9 @@ class ConsoleTests(TestCase):
         profile={"psnid":"Example","account_id":"12456","is_profile_public":True}
         with patch.object(psray,"profile",return_value=profile):
             marker=self.post("psn/start",handle="Example").json()["marker"]
+            psray.profile.assert_not_called()
+            self.assertEqual(self.post("psn/start",handle="example").json()["marker"], marker)
+            self.assertEqual(self.client.get("/api/connections/").json()["psn_pending_handle"], "Example")
             self.assertEqual(self.post("psn/confirm").status_code,400)
             profile["text_left"]={"body":marker}
             self.assertEqual(self.post("psn/confirm").status_code,200)
