@@ -32,7 +32,8 @@ def snapshot(share, month):
     last = month.replace(day=calendar.monthrange(month.year,month.month)[1])
     periods = PlayPeriod.objects.filter(start__lte=last,end__gte=month)
     games = Game.objects.filter(owner_id=share.owner_id).filter(
-        Q(deadline__range=(month,last)) | Q(pk__in=periods.values("game_id"))
+        Q(deadline__range=(month,last)) | Q(pk__in=periods.values("game_id")) |
+        (Q(play_started__lte=last) & (Q(deadline__gte=month) | Q(deadline__isnull=True) | Q(play_started__gte=month)))
     ).prefetch_related(Prefetch("periods",queryset=periods))
     titles, days, thumbnails = [], {}, []
     deadlines = set()
@@ -41,8 +42,13 @@ def snapshot(share, month):
         titles.append(game.title)
         thumb = getattr(game,"coverthumbnail",None)
         thumbnails.append(thumb.pk if thumb and thumb.source==game.cover else None)
-        for period in game.periods.all():
-            for n in range(max(period.start,month).day, min(period.end,last).day+1):
+        spans = [(p.start, p.end) for p in game.periods.all()]
+        if game.play_started:
+            spans.append((game.play_started, max(game.play_started,game.deadline or last)))
+        for start,end in spans:
+            if start > last or end < month:
+                continue
+            for n in range(max(start,month).day, min(end,last).day+1):
                 days.setdefault(n,set()).add(index)
         if game.deadline and month <= game.deadline <= last:
             days.setdefault(game.deadline.day,set()).add(index)

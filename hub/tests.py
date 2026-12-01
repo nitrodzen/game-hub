@@ -131,7 +131,41 @@ class ShelfTests(TestCase):
         self.assertEqual(guest.get(path+"preview.png?month=2027-01").status_code,404)
 
     def test_catalog_and_private_collection(self):
-        with patch("hub.catalog.lookup",return_value=[{"title":"Example","platform":"PS5","release":"2027"}]):
+        with patch("hub.editions.catalog_cards",return_value=[]), patch("hub.catalog.lookup",return_value=[{"title":"Example","platform":"PS5","release":"2027"}]):
             self.assertEqual(self.client.get("/api/catalog/?q=test").json()["results"][0]["release"],"2027")
         self.assertEqual(Client().get("/api/catalog/").status_code,401)
         self.assertEqual(self.post("games",{"title":"Example","platform":"ПК","cover":"https://unknown.example/x"}).status_code,400)
+    def test_calendar_transitions_and_shared_days(self):
+        from datetime import date
+        from .previews import snapshot
+        from .models import Share
+        with patch("hub.planner.timezone.localdate",return_value=date(2026,12,1)):
+            game=self.post("games",{"title":"Rising","platform":"ПК","deadline":"2026-12-06","progress":1}).json()["game"]
+        gid=game["id"]
+        self.assertEqual(game["automatic"],["2026-12-01","2026-12-06"])
+        self.post("sharing",{"scope":"calendar","enabled":True})
+        share=Share.objects.get(owner=self.owner)
+        self.assertEqual(set(snapshot(share,date(2026,12,1))["days"]),set(range(1,7)))
+        self.post(f"games/{gid}",{"deadline":""})
+        self.assertEqual(len(snapshot(share,date(2027,2,1))["days"]),28)
+        with patch("hub.planner.timezone.localdate",return_value=date(2026,12,4)):
+            paused=self.post(f"games/{gid}",{"queue":"Отложена"}).json()["game"]
+        self.assertIsNone(paused["automatic"])
+        self.assertIn(["2026-12-01","2026-12-04"],paused["periods"])
+        with patch("hub.planner.timezone.localdate",return_value=date(2026,12,7)):
+            self.post(f"games/{gid}/move",{"lane":"playing","anchor":None})
+        with patch("hub.planner.timezone.localdate",return_value=date(2026,12,9)):
+            self.post(f"games/{gid}",{"progress":3})
+        self.assertEqual(set(snapshot(share,date(2026,12,1))["days"]),{1,2,3,4,7,8,9})
+
+    def test_board_positions_and_preferences(self):
+        games=[Game.objects.create(title=n,platform="PS5 Pro",owner=self.owner) for n in ["A","B","C"]]
+        other_game=Game.objects.create(title="D",platform="PS5",owner=self.other)
+        pk=games[2].pk
+        self.assertEqual(self.post(f"games/{pk}/move",{"lane":"waiting","anchor":games[0].pk}).status_code,200)
+        self.assertEqual(list(Game.objects.filter(owner=self.owner).values_list("title",flat=True)),["C","A","B"])
+        self.assertEqual(self.post(f"games/{pk}/move",{"lane":"playing","anchor":other_game.pk}).status_code,400)
+        self.assertEqual(self.post(f"games/{other_game.pk}/move",{"lane":"playing"}).status_code,404)
+        self.post("platforms",{"platforms":["PS5 Pro","ПК"]})
+        self.assertEqual(self.client.get("/api/state/").json()["platforms"],["PS5 Pro","ПК"])
+        self.assertEqual(self.client.get("/api/metadata/?title=GTA+6").json()["info"]["releases"]["PS5"],"19.11.2026")

@@ -8,5 +8,7 @@ urlpatterns = [
     path("api/account/<slug:action>/", views.account), path("api/games/", views.edit_game),
     path("api/games/<int:pk>/", views.edit_game), path("api/games/<int:pk>/delete/", views.delete_game),
     path("api/games/<int:pk>/schedule/", views.schedule_day),
+    path("api/platforms/", views.preferences), path("api/metadata/", views.metadata),
+    path("api/games/<int:pk>/move/", views.move),
     path("api/sharing/", views.sharing), path("api/catalog/", views.lookup),
 ]

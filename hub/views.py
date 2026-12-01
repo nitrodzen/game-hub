@@ -17,8 +17,8 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.csrf import ensure_csrf_cookie
 from django.views.decorators.http import require_safe
 
-from . import artwork, catalog
-from .models import Attempt, CoverThumbnail, Game, PlayPeriod, Recovery, Share
+from . import artwork, catalog, editions, planner
+from .models import Attempt, CoverThumbnail, Game, PlayPeriod, PlatformPreferences, Recovery, Share
 
 QUEUES = ("В очереди", "Следующая", "Приоритет", "Отложена", "Кандидат")
 COVER_HOSTS = {"images.igdb.com", "shared.fastly.steamstatic.com", "www.rockstargames.com"}
@@ -124,8 +124,11 @@ def game_data(game, scope="owner"):
     if scope in ("owner","library"):
         data["queue"] = game.queue
     if scope in ("owner","calendar"):
+        data["automatic"] = [iso(game.play_started), iso(max(game.play_started,game.deadline)) if game.deadline else ""] if game.play_started else None
         data["periods"] = [[iso(period.start),iso(period.end)] for period in game.periods.all()]
     if scope == "owner":
+        data["catalog_info"] = game.catalog_info
+        data["source_id"] = game.source_id
         data["note"] = game.note
     return data
 
@@ -165,12 +168,14 @@ def state(request, token=None):
         return {"mode":"guest"}
     games = Game.objects.filter(owner=request.user).prefetch_related("periods")
     shares = Share.objects.filter(owner=request.user).values("scope","game_id","token")
-    return {"mode":"owner", "username":request.user.username, "email":getattr(getattr(request.user,"verifiedaddress",None),"address",""), "games":[game_data(g) for g in games], "shares":list(shares)}
+    preferences = PlatformPreferences.objects.filter(owner=request.user).first()
+    platforms = preferences.platforms if preferences else sorted({game.platform for game in games})
+    return {"mode":"owner", "platforms": platforms, "username":request.user.username, "email":getattr(getattr(request.user,"verifiedaddress",None),"address",""), "games":[game_data(g) for g in games], "shares":list(shares)}
 
 
 def models_calendar_filter():
     from django.db.models import Q
-    return Q(periods__isnull=False) | Q(deadline__isnull=False)
+    return Q(periods__isnull=False) | Q(deadline__isnull=False) | Q(play_started__isnull=False)
 
 
 def parse_day(value):
@@ -190,6 +195,14 @@ def checked_cover(value):
 @api(["POST"])
 def edit_game(request, pk=None):
     fields = request.fields
+    info = {}
+    if fields.get("metadata") is True:
+        title = string(fields, "title", 220, True)
+        source = string(fields,"source_id",100)
+        try:
+            info = editions.metadata(title, source)
+        except catalog._upstream_errors:
+            pass
     with transaction.atomic():
         if pk:
             game = get_object_or_404(Game, pk=pk, owner=request.user)
@@ -197,9 +210,17 @@ def edit_game(request, pk=None):
             if Game.objects.filter(owner=request.user).count() >= 2000:
                 raise ValidationError("Достигнут предел коллекции.")
             game = Game(owner=request.user)
+        if pk and "title" in fields and fields["title"] != game.title:
+            game.catalog_info = {}
+            game.source_id = ""
         for key, limit in (("title",220),("platform",90),("note",1200),("release",100),("source_id",100)):
             if key in fields or (not pk and key in ("title","platform")):
                 setattr(game, key, string(fields, key, limit, key in ("title","platform")))
+        if info:
+            game.catalog_info = info
+        if "edition_platforms" in fields and not game.catalog_info.get("platforms"):
+            game.catalog_info = {**game.catalog_info, "platforms": planner.platform_list(fields["edition_platforms"])}
+        was_tracking, previous_progress = planner.tracks_days(game), game.progress
         previous_cover = game.cover
         if "cover" in fields:
             game.cover = checked_cover(string(fields,"cover",500))
@@ -233,6 +254,10 @@ def edit_game(request, pk=None):
                 rows.append(PlayPeriod(game=game, start=start, end=end))
             game.periods.all().delete()
             PlayPeriod.objects.bulk_create(rows)
+        start = game.play_started
+        planner.update_play_dates(game, was_tracking, previous_progress)
+        if start != game.play_started:
+            game.save(update_fields=["play_started"])
     return {"game":game_data(game)}
 
 
@@ -276,7 +301,68 @@ def lookup(request):
     query = request.GET.get("q","").strip()
     if len(query) > 100:
         raise ValidationError("Сократи запрос до 100 символов.")
+    extras = []
+    if len(query) >= 2:
+        try:
+            extras = editions.catalog_cards(query)
+        except catalog._upstream_errors:
+            pass
+    if editions.is_gta(query) and extras:
+        return {"results":extras}
     try:
-        return {"results":catalog.lookup(query)}
+        cards = catalog.lookup(query)
     except catalog.CatalogUnavailable:
-        return {"results":[], "unavailable":True}
+        return {"results":extras, "unavailable":not extras}
+    titles = {editions.norm(c["title"]) for c in cards}
+    exact = [c for c in extras if editions.norm(c["title"]) == editions.norm(query) and editions.norm(c["title"]) not in titles]
+    return {"results":exact + cards + [c for c in extras if c not in exact and editions.norm(c["title"]) not in titles]}
+
+
+@api(["GET"])
+def metadata(request):
+    throttle(request, "metadata", 90, 60)
+    title = request.GET.get("title","").strip()
+    if not title or len(title) > 220:
+        raise ValidationError("Проверь название игры.")
+    try:
+        return {"info": editions.metadata(title, request.GET.get("source","")[:100])}
+    except catalog._upstream_errors:
+        return {"info":{}, "unavailable":True}
+
+
+@api(["POST"])
+def preferences(request):
+    platforms = planner.platform_list(request.fields.get("platforms"))
+    PlatformPreferences.objects.update_or_create(owner=request.user,defaults={"platforms":platforms})
+    return {}
+
+
+@api(["POST"])
+def move(request, pk):
+    target = request.fields.get("lane")
+    anchor_id = request.fields.get("anchor")
+    with transaction.atomic():
+        games = list(Game.objects.filter(owner=request.user))
+        by_id = {g.pk:g for g in games}
+        if pk not in by_id:
+            raise Http404
+        game = by_id[pk]
+        games.remove(game)
+        if anchor_id is not None:
+            if type(anchor_id) is not int or anchor_id not in by_id or anchor_id == pk:
+                raise ValidationError("Проверь место карточки.")
+            anchor = by_id[anchor_id]
+            if planner.lane(anchor) != target:
+                raise ValidationError("Полка изменилась. Обнови страницу.")
+            index = games.index(anchor) + (request.fields.get("after") is True)
+        else:
+            index = len(games)
+        planner.place_in_lane(game,target)
+        games.insert(index,game)
+        changed = []
+        for pos, item in enumerate(games,1):
+            if item.position != pos:
+                item.position = pos
+                changed.append(item)
+        Game.objects.bulk_update(changed,["position"])
+    return {}

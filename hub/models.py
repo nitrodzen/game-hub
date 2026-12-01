@@ -15,6 +15,9 @@ class Game(models.Model):
     deadline = models.DateField(null=True)
     note = models.CharField(max_length=1200, blank=True)
 
+    play_started = models.DateField(null=True)
+    catalog_info = models.JSONField(default=dict, db_default={}, blank=True)
+
     class Meta:
         ordering = ["position", "id"]
         constraints = [models.UniqueConstraint(fields=["owner", "legacy_key"], name="unique_import_game")]
@@ -62,3 +65,7 @@ class CoverThumbnail(models.Model):
     game = models.OneToOneField(Game, on_delete=models.CASCADE)
     source = models.URLField(max_length=500)
     image = models.BinaryField()
+
+class PlatformPreferences(models.Model):
+    owner = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    platforms = models.JSONField(default=list)

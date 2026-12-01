@@ -12,9 +12,9 @@ let resetParts=location.hash.match(/^#reset\/([A-Za-z0-9_-]+)\/([A-Za-z0-9-]+)$/
 if(resetParts)authMode="reset";
 const sharedMonth=new URLSearchParams(location.search).get("month");
 if(token && /^[1-9]\d{3}-(0[1-9]|1[0-2])$/.test(sharedMonth||""))month=new Date(sharedMonth+"-01T12:00:00");
-const owner = () => state.mode==="owner";
+const owner = () => state?.mode==="owner";
 const btn = (label, action, arg="", cls="quiet") => `<button type="button" class="${cls}" data-action="${action}" data-arg="${esc(arg)}">${esc(label)}</button>`;
-const img = (game, lazy=true) => game.cover ? `<img alt="" ${lazy?'loading="lazy"':''} decoding="async" referrerpolicy="no-referrer" src="${esc(game.cover)}">` : "";
+const img = (game, lazy=true) => game.cover ? `<img alt="" draggable="false" ${lazy?'loading="lazy"':''} decoding="async" referrerpolicy="no-referrer" src="${esc(game.cover)}">` : "";
 const opt = (value, current) => `<option value="${esc(value)}"${value===current?" selected":""}>${esc(value)}</option>`;
 const dayKey = (d) => `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`;
 const fmt = s => s ? new Intl.DateTimeFormat("ru",{day:"numeric",month:"short",year:"numeric"}).format(new Date(s+"T12:00:00")) : "";
@@ -70,34 +70,95 @@ function mailSettings(confirm=false){
   open("Привязать почту",`<form id="bindmail" data-confirm="${confirm}" class="stack">${fields}<p class="error" role="alert"></p><button class="primary">${confirm?"Подтвердить почту":"Получить код"}</button></form>`);
 }
 function card(g){
-  return `<article class="game s${g.progress}" data-game="${g.id}"><div class="art"><span aria-hidden="true">✦</span>${img(g)}</div><div class="body"><div class="meta"><span>${esc(g.platform)}</span><span class="queue">${esc(g.queue||"")}</span></div><h3>${esc(g.title)}</h3><div class="progress"><span>${labels[g.progress]}</span>${owner()?`<input type="range" min="0" max="3" step="1" value="${g.progress}" aria-label="Прогресс — ${esc(g.title)}" aria-valuetext="${labels[g.progress]}" data-slider="${g.id}">`:""}</div>${g.deadline?`<small class="muted">⚑ До ${fmt(g.deadline)}</small>`:""}<div class="actions">${btn(owner()?"Изменить":"Подробнее","edit",g.id)}${owner()?btn("Ссылка","share","card:"+g.id,"link"):""}</div></div></article>`;
+  return `<article class="game s${g.progress}" data-game="${g.id}" ${owner()?'draggable="true" tabindex="0" aria-description="Перетащи карточку или нажми Alt и стрелку для перемещения"':""}><div class="art"><span aria-hidden="true">✦</span>${img(g)}</div><div class="body"><div class="meta"><span>${esc(g.platform)}</span><span class="queue">${esc(g.queue||"")}</span></div><h3>${esc(g.title)}</h3>${g.release?`<small class="release">${esc(g.release)}</small>`:""}<div class="progress"><span>${labels[g.progress]}</span>${owner()?`<input type="range" min="0" max="3" step="1" value="${g.progress}" aria-label="Прогресс — ${esc(g.title)}" aria-valuetext="${labels[g.progress]}" data-slider="${g.id}">`:""}</div>${g.deadline?`<small class="muted">⚑ До ${fmt(g.deadline)}</small>`:""}<div class="actions">${btn(owner()?"Изменить":"Подробнее","edit",g.id)}${owner()?btn("Ссылка","share","card:"+g.id,"link"):""}</div></div></article>`;
+}
+const commonPlatforms=["ПК","ПК / VR","PS5","PS5 Pro","PS4","Xbox Series X|S","Xbox One","Switch","Switch 2","Steam Deck","macOS","Linux"];
+const families={"PS5 Pro":"PS5","ПК / VR":"ПК","Xbox Series":"Xbox Series X|S"};
+const uniq=values=>[...new Set(values.filter(Boolean))];
+const lanes={finished:"Пройдено",playing:"Играю",waiting:"В очереди",paused:"Отложено"};
+const laneOf=g=>g.queue==="Отложена"?"paused":["waiting","playing","finished","finished"][g.progress];
+function chip(label,action,value,selected){
+  return `<button type="button" class="chip" data-action="${action}" data-arg="${esc(value)}" aria-pressed="${selected}">${esc(label)}</button>`;
 }
 function library(){
-  const solo=state.mode==="card";
-  const title=owner()?"Моя полка":solo?"Карточка игры":"Полка · "+state.username;
-  const games=state.games;
-  const playing=games.filter(g=>g.progress===1 && g.queue!=="Отложена");
-  app.innerHTML=`<div class="heading"><div><h1>${esc(title)}</h1><p class="sub">${solo?esc(state.username):"Игр в коллекции · "+games.length}</p></div>${owner()?`<div class="actions">${btn("Поделиться","share","library")}${btn("＋ Добавить игру","add","","primary")}</div>`:""}</div>
-  ${!solo&&playing.length?`<div class="sectionhead"><h2>Сейчас играю</h2></div><div class="grid featured">${playing.map(card).join("")}</div>`:""}
-  ${!solo&&games.length?`<div class="sectionhead"><h2>Коллекция</h2></div><div class="tools"><input type="search" id="search" aria-label="Поиск по полке" placeholder="Найти на полке…" value="${esc(query)}"><select id="platform" aria-label="Платформа"><option value="">Все платформы</option>${[...new Set(games.map(g=>g.platform))].sort().map(p=>opt(p,platform)).join("")}</select><select id="queue" aria-label="Очередь"><option value="">Вся очередь</option>${queues.map(q=>opt(q,queue)).join("")}</select></div>`:""}<div id="list"></div>`;
+  const solo=state.mode==="card",title=owner()?"Моя полка":solo?"Карточка игры":"Полка · "+state.username;
+  const platforms=owner()?state.platforms:uniq(state.games.map(g=>g.platform));
+  app.innerHTML=`<div class="heading"><div><h1>${esc(title)}</h1><p class="sub">${solo?esc(state.username):"Игр в коллекции · "+state.games.length}</p></div>${owner()?`<div class="actions">${btn("Поделиться","share","library")}${btn("＋ Добавить игру","add","","primary")}</div>`:""}</div>
+  ${solo?"":`<div class="platformbar" aria-label="Фильтр по платформе">${chip("Все","filterPlatform","",!platform)}${platforms.map(p=>chip(p,"filterPlatform",p,p===platform)).join("")}${owner()?btn("Мои платформы","platformSettings","","link"):""}</div>
+  <div class="tools"><input type="search" id="search" aria-label="Поиск по полке" placeholder="Найти игру…" value="${esc(query)}"><select id="queue" aria-label="Очередь"><option value="">Вся очередь</option>${queues.map(q=>opt(q,queue)).join("")}</select></div>`}<div id="list"></div>`;
   renderList();
 }
 function renderList(){
   const games=state.games.filter(g=>(!platform||g.platform===platform)&&(!queue||g.queue===queue)&&g.title.toLocaleLowerCase().includes(query.toLocaleLowerCase()));
-  $("#list").innerHTML=games.length?`<div class="grid">${games.map(card).join("")}</div>`:`<div class="empty">${state.games.length?"Игр с такими фильтрами нет.":owner()?"На полке пока пусто. Добавь первую игру.":"Полка пока пуста."}</div>`;
+  if(state.mode==="card"){ $("#list").innerHTML=games.map(card).join("");return; }
+  function section(key){
+    const group=games.filter(g=>laneOf(g)===key);
+    return `<section class="lane lane-${key}" data-lane="${key}"><h2>${lanes[key]} <small>${group.length}</small></h2><div class="lane-cards">${group.map(card).join("")}</div>${group.length?"":'<p class="lane-empty">Пока пусто</p>'}</section>`;
+  }
+  $("#list").innerHTML=`<div class="board">${section("finished")}<div class="board-center">${section("playing")}${section("waiting")}</div>${section("paused")}</div>`;
+}
+function platformSettings(){
+  const owned=state.platforms||[],choices=uniq([...owned,...state.games.map(g=>g.platform),...commonPlatforms]);
+  open("Мои платформы",`<form id="platformSettings" class="stack"><div id="ownedChoices" class="chips">${choices.map(p=>chip(p,"toggleOwned",p,owned.includes(p))).join("")}</div><label>Другая платформа<input id="extraOwned" maxlength="90" placeholder="Название платформы"></label><p class="error"></p><button class="primary">Сохранить выбор</button></form>`);
+}
+function editorPlatforms(form,g,info){
+  const owned=state.platforms||[], supported=info.platforms||[], current=form.elements.platform.value;
+  const matches=p=>supported.includes(p)||supported.includes(families[p]);
+  const matching=owned.filter(p=>!supported.length||matches(p));
+  const options=matching.length?matching:supported.length?supported:commonPlatforms;
+  const suggestions=uniq([current,...options]);
+  const selected=current || suggestions[0] || "";
+  form.elements.platform.value=selected;
+  form.querySelector(".edition-choices").innerHTML=suggestions.map(p=>chip(p,"edition",p,p===selected)).join("");
+  form.querySelector(".other-editions").innerHTML=supported.filter(p=>!suggestions.includes(p)).map(p=>chip(p,"otherEdition",p,false)).join("");
+  const source=form.querySelector(".edition-source");
+  source.textContent=info.source?"По данным "+info.source:"";
+}
+function suggestedRelease(info,platform){
+  return info.releases?.[families[platform]||platform] || (info.first_release?"Первый релиз · "+info.first_release:"");
+}
+function setEdition(form,value){
+  form.elements.platform.value=value;
+  form.querySelectorAll('[data-action="edition"]').forEach(b=>b.setAttribute("aria-pressed",b.dataset.arg===value));
+  const suggested=suggestedRelease(form.info,value);
+  if(!form.releaseEdited){form.elements.release.value=(value===form.originalPlatform&&form.originalRelease)||suggested;form.querySelector(".release-field").open=!!form.elements.release.value;}
 }
 function editor(g={}){
   if(!owner()){
-    open(g.title,`<div class="stack"><div class="art">${img(g,false)}</div><p>${esc(g.platform)} · ${labels[g.progress]}</p><p>Релиз · ${esc(g.release||"Дата не объявлена")}</p>${g.deadline?`<p>Пройти до ${fmt(g.deadline)}</p>`:""}</div>`);return;
+    open(g.title,`<div class="stack"><div class="art">${img(g,false)}</div><p>${esc(g.platform)} · ${labels[g.progress]}</p>${g.release?`<p>Релиз · ${esc(g.release)}</p>`:""}${g.deadline?`<p>Пройти до ${fmt(g.deadline)}</p>`:""}</div>`);return;
   }
-  open(g.id?"Карточка игры":"Новая карточка",`<form id="editor" class="stack"><label>Название<input name="title" maxlength="220" required value="${esc(g.title)}"></label><div class="two"><label>Платформа<input name="platform" maxlength="90" required list="platforms" value="${esc(g.platform)}"></label><datalist id="platforms">${["ПК","ПК / VR","PS5","PS5 Pro","Xbox Series","Switch","Switch 2"].map(p=>opt(p,"")).join("")}</datalist><label>Релиз<input name="release" maxlength="100" placeholder="Дата не объявлена" value="${esc(g.release)}"></label></div><div class="two"><label>Очередь<select name="queue">${queues.map(q=>opt(q,g.queue||queues[0])).join("")}</select></label><label>Хочу пройти до<input type="date" name="deadline" value="${esc(g.deadline)}"></label></div><label>Личная заметка<textarea name="note" maxlength="1200">${esc(g.note)}</textarea></label><div class="field">Игровые дни<div id="periods" class="stack"></div><div class="actions">${btn("＋ Период или день","period")}</div></div><p class="error" role="alert"></p><div class="actions"><button class="primary">Сохранить</button>${g.id?btn("Удалить игру","confirmDelete",g.id,"link danger"):""}</div></form>`);
-  const form=$("#editor");form.dataset.id=g.id||"";form.dataset.cover=g.cover||"";form.dataset.source=g.source_id||"";
+  open(g.id?"Карточка игры":"Новая карточка",`<form id="editor" class="stack"><label>Название<input name="title" maxlength="220" required value="${esc(g.title)}"></label><fieldset><legend>Платформа</legend><div class="edition-choices chips"></div><small class="edition-source muted"></small><details class="override"><summary>Другие платформы и ручной выбор</summary><div class="other-editions chips"></div><label>Название платформы<input id="customPlatform" maxlength="90" placeholder="Например, PS5 Pro"></label></details><input type="hidden" name="platform"></fieldset><details class="release-field" ${g.release?"open":""}><summary>Дата релиза</summary><input name="release" aria-label="Дата релиза" maxlength="100" value="${esc(g.release)}"></details><div class="two"><label>Очередь<select name="queue">${queues.map(q=>opt(q,g.queue||queues[0])).join("")}</select></label><label>Хочу пройти до<input type="date" name="deadline" value="${esc(g.deadline)}"></label></div><small class="muted">«Играю» добавляет игру на каждый день до выбранной даты. Без срока она остаётся в календаре, пока ты играешь.</small><label>Личная заметка<textarea name="note" maxlength="1200">${esc(g.note)}</textarea></label>${g.periods?.length?`<details><summary>Сохранённые игровые дни</summary><div id="periods" class="stack"></div></details>`:""}<p class="error" role="alert"></p><div class="actions"><button class="primary">Сохранить</button>${g.id?btn("Удалить игру","confirmDelete",g.id,"link danger"):""}</div></form>`);
+  const form=$("#editor");
+  form.dataset.id=g.id||"";form.dataset.cover=g.cover||"";form.dataset.source=g.source_id||"";
+  form.originalTitle=g.title||"";form.info=g.catalog_info||{};form.originalPlatform=g.platform||"";form.originalRelease=g.release||"";
+  const family=state.platforms?.find(p=>(families[p]||p)===g.platform);
+  form.elements.platform.value=g.id?g.platform:(family||g.platform||"");
+  editorPlatforms(form,g,form.info);
   (g.periods||[]).forEach(([a,b])=>addPeriod(a,b));
+  if(!g.title)return;
+  async function fill(){
+    if(!form.info.source || !form.info.platforms?.length){
+      try{
+        const res=await fetch("/api/metadata/?"+new URLSearchParams({title:g.title,source:g.source_id||""}));
+        const data=await res.json();
+        if(!form.isConnected||form.elements.title.value!==g.title)return;
+        if(data.info?.platforms?.length){form.info=data.info;
+          if(!g.id&&!form.platformEdited){const p=state.platforms.find(p=>data.info.platforms.includes(families[p]||p));form.elements.platform.value=p||g.platform||"";}
+          editorPlatforms(form,g,form.info);}
+      }catch{/* Manual entry remains available while the catalog is offline. */}
+    }
+    const value=suggestedRelease(form.info,form.elements.platform.value);
+    if(value&&(!form.elements.release.value||(!g.id&&form.elements.platform.value!==g.platform))&&!form.releaseEdited){
+      form.elements.release.value=value;form.querySelector(".release-field").open=true;
+    }
+  }
+  fill();
 }
 function addPeriod(a="",b=""){
   const row=document.createElement("div");row.className="period";row.innerHTML=`<label>С<input type="date" required value="${esc(a)}"></label><label>По включительно<input type="date" value="${esc(b)}"></label>${btn("×","dropPeriod")}`;row.lastElementChild.setAttribute("aria-label","Убрать период");$("#periods").append(row);
 }
 let hits=[],catalogSeq=0,catalogTimer;
+const catalogName=g=>g.catalog_info?.source || ({steam:"Steam",wiki:"Wikidata",igdb:"IGDB"}[g.source_id?.split(":")[0]]||"Каталог");
 function add(){
   open("Добавить игру",`<div class="stack"><label>Поиск игр<input type="search" id="lookup" maxlength="100" placeholder="Название игры…" autofocus></label><strong id="resultsTitle">Ближайшие релизы</strong><div id="results" class="results" aria-live="polite"></div><div class="actions">${btn("Добавить вручную","manual")}</div><small class="muted" id="catalogCredit">Данные и обложки · IGDB / Steam</small></div>`);
   searchCatalog();
@@ -110,11 +171,8 @@ async function searchCatalog(){
     const res=await fetch("/api/catalog/?q="+encodeURIComponent(term));const data=await res.json();
     if(seq!==catalogSeq||!$("#results")||field.value.trim()!==term)return;
     hits=data.results||[];
-    if(hits.length){
-      const steam=hits[0].source_id.startsWith("steam:");
-      $("#catalogCredit").innerHTML=steam?'Каталог <a href="https://store.steampowered.com/" target="_blank" rel="noreferrer">Steam</a> · ПК. Игру для другой платформы можно добавить вручную.':'Каталог и обложки · <a href="https://www.igdb.com/" target="_blank" rel="noreferrer">IGDB</a>';
-    }
-    $("#results").innerHTML=hits.map((g,i)=>`<button type="button" class="result" data-action="pick" data-arg="${i}"><span class="thumb">${img(g)}</span><span>${esc(g.title)}<small>${esc(g.platform)} · ${esc(g.release||"Дата не объявлена")} · ${g.source_id?.startsWith("steam:")?"Steam":"IGDB"}</small></span></button>`).join("");
+    $("#catalogCredit").textContent=uniq(hits.map(catalogName)).join(" · ");
+    $("#results").innerHTML=hits.map((g,i)=>`<button type="button" class="result" data-action="pick" data-arg="${i}"><span class="thumb">${img(g)}</span><span>${esc(g.title)}<small>${esc(g.platform)}${g.release?" · "+esc(g.release):""} · ${catalogName(g)}</small></span></button>`).join("");
     if(!hits.length)$("#results").textContent=data.error|| (data.unavailable?"Каталог временно недоступен. Игру можно добавить вручную.":"Совпадений пока нет.");
   }catch{if(seq===catalogSeq&&$("#results"))$("#results").textContent="Не удалось загрузить каталог.";}
 }
@@ -128,10 +186,12 @@ function sharing(arg){
   const url=base+monthQuery;
   open("Поделиться · "+scopeName,`<div class="stack"><p>${info}</p><p class="muted">Просмотр по ссылке без регистрации. Личные заметки скрыты.</p>${item?`${scope==="calendar"?`<img class="share-preview" alt="Превью календаря для мессенджеров" src="${esc(base+"preview.png"+monthQuery)}">`:""}<label>Ссылка для просмотра<input readonly id="shareurl" value="${esc(url)}"></label><div class="actions">${btn("Скопировать","copy","","primary")}<a class="button" rel="noreferrer" target="_blank" href="${esc(url)}">Посмотреть</a>${btn("Отключить","disable",arg,"link danger")}</div>`:btn("Включить ссылку","enable",arg,"primary")}</div>`);
 }
-function dayGames(key){return state.games.filter(g=>g.periods?.some(([a,b])=>a<=key&&b>=key));}
+function dayGamesFor(g,key){return (g.automatic && g.automatic[0]<=key && (!g.automatic[1]||key<=g.automatic[1])) || g.periods?.some(([a,b])=>a<=key&&b>=key);}
+function dayGames(key){return state.games.filter(g=>dayGamesFor(g,key));}
 function calendar(){
   const y=month.getFullYear(),m=month.getMonth(), first=new Date(y,m,1), length=new Date(y,m+1,0).getDate(), today=dayKey(new Date());
-  let cells='<div class="pad"></div>'.repeat((first.getDay()+6)%7);
+  const leading=(first.getDay()+6)%7, weeks=Math.ceil((leading+length)/7);
+  let cells='<div class="pad"></div>'.repeat(leading);
   for(let n=1;n<=length;n++){
     const key=dayKey(new Date(y,m,n)), games=dayGames(key), deadlines=state.games.filter(g=>g.deadline===key);
     const tiles=[...new Map([...games,...deadlines].map(g=>[g.id,g])).values()];
@@ -139,20 +199,25 @@ function calendar(){
       const due=g.deadline===key;
       return `<span class="date-art${g.cover?"":" no-cover"}" title="${esc(g.title)}${due?" · срок прохождения":""}">${img(g)}<span class="date-caption">${due?'<b aria-label="Срок прохождения">⚑</b> ':""}${esc(g.title)}</span></span>`;
     }).join("");
-    cells+=`<button class="day${key===today?" today":""}" aria-label="${esc(fmt(key))}, игр: ${games.length}, сроков: ${deadlines.length}" data-action="day" data-arg="${key}"><span class="num">${n}</span>${artwork}${tiles.length>3?`<span class="more">Ещё ${tiles.length-3}</span>`:""}</button>`;
+    cells+=`<button class="day${key===today?" today":""}" aria-label="${esc(fmt(key))}, игр: ${games.length}, сроков: ${deadlines.length}" data-action="day" data-arg="${key}"><span class="num">${n}${deadlines.length?' <b class="due" title="Срок прохождения">⚑</b>':""}</span>${tiles.length?`<span class="deck">${artwork}</span>`:""}${tiles.length>3?`<span class="more">+${tiles.length-3}</span>`:""}</button>`;
   }
-  app.innerHTML=`<div class="heading"><div><h1>Календарь</h1><p class="sub">${owner()?"Игровые дни и сроки прохождения":esc(state.username)}</p></div>${owner()?btn("Поделиться","share","calendar"):""}</div><div class="sectionhead"><h2>${esc(monthTitle())}</h2><div class="actions">${btn("Назад","month","-1")}${btn("Сегодня","month","0")}${btn("Далее","month","1")}</div></div><div class="week">${["Пн","Вт","Ср","Чт","Пт","Сб","Вс"].map(x=>`<div>${x}</div>`).join("")}</div><div class="month">${cells}</div>`;
+  cells+='<div class="pad"></div>'.repeat(weeks*7-leading-length);
+  app.innerHTML=`<div class="calendar-head"><div><span class="calendar-label">Календарь · ${esc(state.username)}</span><h1>${esc(monthTitle())}</h1></div><div class="actions">${btn("‹","month","-1")}${btn("Сегодня","month","0")}${btn("›","month","1")}${owner()?btn("Поделиться","share","calendar"):""}</div></div><div class="week">${["Пн","Вт","Ср","Чт","Пт","Сб","Вс"].map(x=>`<div>${x}</div>`).join("")}</div><div class="month weeks-${weeks}">${cells}</div>`;
+  $('[data-action="month"][data-arg="-1"]').setAttribute("aria-label","Предыдущий месяц");
+  $('[data-action="month"][data-arg="1"]').setAttribute("aria-label","Следующий месяц");
 }
 function day(key){
-  const games=dayGames(key),deadlines=state.games.filter(g=>g.deadline===key);
-  const row=g=>{const content=`<span class="day-thumb">${img(g,false)}</span><span>${esc(g.title)}<small>${esc(g.platform)}</small></span>`;
+  const games=state.games.filter(g=>g.deadline===key||dayGamesFor(g,key));
+  const row=g=>{const content=`<span class="day-thumb">${img(g,false)}</span><span>${esc(g.title)}<small>${esc(g.platform)}${g.deadline===key?" · ⚑ Срок прохождения":""}</small></span>`;
     return owner()?`<button class="day-row" data-action="edit" data-arg="${g.id}">${content}</button>`:`<div class="day-row">${content}</div>`;
   };
-  open(fmt(key),`<div class="stack">${games.length?games.map(row).join(""):"<p>Свободный игровой день.</p>"}${deadlines.length?"<strong>Хочу пройти до этого дня</strong>"+deadlines.map(row).join(""):""}${owner()&&state.games.length?`<form id="schedule" class="stack" data-day="${key}"><label>Запланировать игру<select name="game">${state.games.map(g=>`<option value="${g.id}">${esc(g.title)} · ${esc(g.platform)}</option>`).join("")}</select></label><p class="error"></p><button class="primary">Добавить на этот день</button></form>`:""}</div>`);
+  open(fmt(key),`<div class="stack">${games.length?games.map(row).join(""):"<p>Свободный игровой день.</p>"}${owner()&&state.games.length?`<form id="schedule" class="stack" data-day="${key}"><label>Запланировать игру<select name="game">${state.games.map(g=>`<option value="${g.id}">${esc(g.title)} · ${esc(g.platform)}</option>`).join("")}</select></label><p class="error"></p><button class="primary">Добавить на этот день</button></form>`:""}</div>`);
 }
 document.addEventListener("error",event=>{if(event.target.tagName==="IMG")event.target.classList.add("missing");},true);
 document.addEventListener("input",e=>{
   if(e.target.id==="search"){query=e.target.value;renderList();}
+  if(e.target.name==="release"&&e.target.form)e.target.form.releaseEdited=true;
+  if(e.target.id==="customPlatform"){const f=e.target.form;f.platformEdited=true;setEdition(f,e.target.value.trim());}
   if(e.target.id==="lookup"){clearTimeout(catalogTimer);catalogTimer=setTimeout(searchCatalog,300);}
   if(e.target.dataset.slider){const card=e.target.closest(".game");card.className="game s"+e.target.value;card.querySelector(".progress span").textContent=labels[e.target.value];e.target.setAttribute("aria-valuetext",labels[e.target.value]);}
 });
@@ -184,9 +249,17 @@ document.addEventListener("submit",async e=>{
       else{pendingEmail=fields.email;mailSettings(true);}
     }
     if(form.id==="editor"){
-      fields.periods=[...form.querySelectorAll(".period")].map(r=>{const [a,b]=r.querySelectorAll("input");return [a.value,b.value||a.value];});
+      if(form.querySelector("#periods"))fields.periods=[...form.querySelectorAll(".period")].map(r=>{const [a,b]=r.querySelectorAll("input");return [a.value,b.value||a.value];});
+      fields.metadata=!!form.info.qid && fields.title===form.originalTitle;
+      if(form.info.platforms&&fields.title===form.originalTitle)fields.edition_platforms=form.info.platforms;
+      if(!fields.platform)throw Error("Выбери платформу.");
       if(!form.dataset.id){fields.cover=form.dataset.cover;fields.source_id=form.dataset.source;}
       await api("games"+(form.dataset.id?"/"+form.dataset.id:""),fields);modal.close();await refresh();notice("Карточка сохранена");
+    }
+    if(form.id==="platformSettings"){
+      const selected=[...form.querySelectorAll('[aria-pressed="true"]')].map(b=>b.dataset.arg);
+      await api("platforms",{platforms:uniq([...selected,$("#extraOwned").value.trim()])});
+      modal.close();await refresh();
     }
     if(form.id==="schedule"){
       const g=state.games.find(g=>g.id===Number(fields.game)), key=form.dataset.day;
@@ -211,8 +284,17 @@ document.addEventListener("click",async e=>{
     case "day":day(arg);break;
     case "add":add();break;
     case "manual":editor({title:$("#lookup")?.value||""});break;
-    case "pick":editor(hits[Number(arg)]);break;
+    case "pick":{
+      const hit=hits[Number(arg)];
+      const siblings=hit.source_id.startsWith("igdb:")?hits.filter(x=>x.source_id.split(":").slice(0,2).join(":")===hit.source_id.split(":").slice(0,2).join(":")):[hit];
+      editor({...hit,catalog_info:hit.catalog_info||{platforms:uniq(siblings.map(x=>x.platform)),releases:Object.fromEntries(siblings.filter(x=>x.release).map(x=>[x.platform,x.release]))}});
+      break;}
     case "edit":editor(game());break;
+    case "platformSettings":platformSettings();break;
+    case "filterPlatform":platform=arg;library();break;
+    case "toggleOwned":target.setAttribute("aria-pressed",target.getAttribute("aria-pressed")!=="true");break;
+    case "otherEdition":{const f=target.form;f.platformEdited=true;f.elements.platform.value=arg;editorPlatforms(f,{},f.info);$("#customPlatform").value="";setEdition(f,arg);break;}
+    case "edition":{const f=target.form;f.platformEdited=true;$("#customPlatform").value="";setEdition(f,arg);break;}
     case "period":addPeriod();break;
     case "dropPeriod":target.closest(".period").remove();break;
     case "share":sharing(arg);break;
@@ -225,5 +307,79 @@ document.addEventListener("click",async e=>{
   }
  }catch(err){notice(err.message);}
 });
+let dragged=null,dropHint=null,touchDrag=null,holdTimer;
+const controls="button,input,textarea,select,a,summary,label";
+function clearHint(){
+  dropHint?.node.classList.remove("drop-before","drop-after","drop-lane");
+  dropHint=null;
+}
+function endDrag(){
+  clearTimeout(holdTimer);clearHint();
+  dragged?.classList.remove("dragging");dragged=null;touchDrag=null;
+}
+function locateDrop(node,x,y){
+  clearHint();
+  const lane=node?.closest("[data-lane]");
+  if(!lane||!dragged)return;
+  const anchor=node.closest("[data-game]");
+  if(anchor===dragged)return;
+  const rect=anchor?.getBoundingClientRect();
+  const after=!!rect && (y>rect.top+rect.height*.65 || (y>=rect.top+rect.height*.35 && x>rect.left+rect.width/2));
+  dropHint={node:anchor||lane,lane:lane.dataset.lane,anchor:anchor?Number(anchor.dataset.game):null,after};
+  dropHint.node.classList.add(anchor?(after?"drop-after":"drop-before"):"drop-lane");
+}
+async function moveCard(id,target){
+  try{await api("games/"+id+"/move",{lane:target.lane,anchor:target.anchor,after:target.after});await refresh();
+    document.querySelector(`[data-game="${id}"]`)?.focus({preventScroll:true});
+  }catch(err){notice(err.message);await refresh();}
+}
+function finishDrop(){
+  const target=dropHint,id=dragged?.dataset.game;
+  endDrag();if(target&&id)moveCard(id,target);
+}
+let controlStart=false;
+document.addEventListener("pointerdown",e=>{controlStart=!!e.target.closest(controls);});
+document.addEventListener("dragstart",e=>{
+  const card=e.target.closest("[data-game]");
+  if(!owner()||!card||controlStart){e.preventDefault();return;}
+  dragged=card;card.classList.add("dragging");e.dataTransfer.effectAllowed="move";
+  e.dataTransfer.setData("text/plain",card.dataset.game);
+});
+document.addEventListener("dragover",e=>{
+  if(!dragged||!e.target.closest("[data-lane]"))return;
+  e.preventDefault();locateDrop(e.target,e.clientX,e.clientY);
+});
+document.addEventListener("drop",e=>{if(dragged){e.preventDefault();finishDrop();}});
+document.addEventListener("dragend",endDrag);
+document.addEventListener("touchstart",e=>{
+  if(!owner()||e.touches.length!==1||e.target.closest(controls))return;
+  const card=e.target.closest("[data-game]");if(!card)return;
+  const t=e.touches[0];touchDrag={x:t.clientX,y:t.clientY};
+  holdTimer=setTimeout(()=>{dragged=card;card.classList.add("dragging");},350);
+},{passive:true});
+document.addEventListener("touchmove",e=>{
+  if(!touchDrag)return;
+  const t=e.touches[0];
+  if(!dragged){if(Math.hypot(t.clientX-touchDrag.x,t.clientY-touchDrag.y)>9)endDrag();return;}
+  e.preventDefault();
+  if(t.clientY<65||t.clientY>innerHeight-65)window.scrollBy(0,t.clientY<65?-22:22);
+  locateDrop(document.elementFromPoint(t.clientX,t.clientY),t.clientX,t.clientY);
+},{passive:false});
+document.addEventListener("touchend",()=>{if(dragged)finishDrop();else endDrag();});
+document.addEventListener("touchcancel",endDrag);
+document.addEventListener("contextmenu",e=>{if(touchDrag||dragged)e.preventDefault();});
+document.addEventListener("keydown",e=>{
+  if(!e.altKey||!owner()||!e.target.matches("[data-game]")||!e.key.startsWith("Arrow"))return;
+  const card=e.target,lane=card.closest("[data-lane]").dataset.lane;
+  const keys=Object.keys(lanes);
+  if(e.key==="ArrowLeft"||e.key==="ArrowRight"){
+    const next=keys[keys.indexOf(lane)+(e.key==="ArrowLeft"?-1:1)];
+    if(next){e.preventDefault();moveCard(card.dataset.game,{lane:next,anchor:null});}
+  }else{
+    const after=e.key==="ArrowDown",anchor=after?card.nextElementSibling:card.previousElementSibling;
+    if(anchor){e.preventDefault();moveCard(card.dataset.game,{lane,anchor:Number(anchor.dataset.game),after});}
+  }
+});
+
 refresh().catch(err=>{app.textContent=err.message;app.setAttribute("aria-busy","false");});
 })();
