@@ -1,0 +1,45 @@
+from django.conf import settings
+from django.db import models
+
+class Game(models.Model):
+    owner = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    title = models.CharField(max_length=220)
+    platform = models.CharField(max_length=90)
+    release = models.CharField(max_length=100, blank=True)
+    cover = models.URLField(max_length=500, blank=True)
+    source_id = models.CharField(max_length=100, blank=True)
+    legacy_key = models.CharField(max_length=64, null=True)
+    progress = models.PositiveSmallIntegerField(default=0)
+    queue = models.CharField(max_length=32, default="В очереди")
+    position = models.PositiveIntegerField(default=10000)
+    deadline = models.DateField(null=True)
+    note = models.CharField(max_length=1200, blank=True)
+
+    class Meta:
+        ordering = ["position", "id"]
+        constraints = [models.UniqueConstraint(fields=["owner", "legacy_key"], name="unique_import_game")]
+
+class PlayPeriod(models.Model):
+    game = models.ForeignKey(Game, on_delete=models.CASCADE, related_name="periods")
+    start = models.DateField()
+    end = models.DateField()
+
+class Share(models.Model):
+    owner = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    scope = models.CharField(max_length=16)
+    game = models.ForeignKey(Game, null=True, on_delete=models.CASCADE)
+    token = models.CharField(max_length=64, unique=True)
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["owner","scope"], condition=models.Q(game__isnull=True), name="one_global_share"),
+            models.UniqueConstraint(fields=["owner","game"], condition=models.Q(game__isnull=False), name="one_game_share")
+        ]
+
+class Recovery(models.Model):
+    owner = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    digest = models.CharField(max_length=128)
+
+class Attempt(models.Model):
+    key = models.CharField(max_length=64, primary_key=True)
+    count = models.PositiveIntegerField()
+    until = models.DateTimeField()

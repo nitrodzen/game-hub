@@ -1,0 +1,6 @@
+{% load static %}<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#11131a"><title>Game Hub · Игровая полка</title>
+<link rel="icon" href="{% static 'hub/icon.png' %}"><link rel="stylesheet" href="{% static 'hub/app.css' %}"><script defer src="{% static 'hub/app.js' %}"></script></head>
+<body><header><div class="brand"><i aria-hidden="true">✦</i> Game<span>Hub</span></div><nav id="nav" aria-label="Разделы"></nav><div id="account"></div></header>
+<main id="app" aria-busy="true"><p>Загружаем полку…</p></main>
+<dialog id="modal"><div id="inside"></div></dialog><div id="notice" role="status" aria-live="polite"></div><noscript>Для работы полки включи JavaScript.</noscript></body></html>
