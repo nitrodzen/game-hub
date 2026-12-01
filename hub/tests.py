@@ -169,3 +169,14 @@ class ShelfTests(TestCase):
         self.post("platforms",{"platforms":["PS5 Pro","ПК"]})
         self.assertEqual(self.client.get("/api/state/").json()["platforms"],["PS5 Pro","ПК"])
         self.assertEqual(self.client.get("/api/metadata/?title=GTA+6").json()["info"]["releases"]["PS5"],"19.11.2026")
+    def test_steam_identity_uses_numeric_app_id(self):
+        from . import editions
+        from django.core.cache import cache
+        cache.delete("wiki-editions:v1:Q717600")
+        claims = {"P31":[{"mainsnak":{"datavalue":{"value":{"id":"Q7889"}}}}]}
+        with patch.object(editions,"steam_item",return_value="Q717600") as resolve, patch.object(
+                editions,"wiki",return_value={"entities":{"Q717600":{"claims":claims}}}):
+            info = editions.metadata("Metal Gear Solid V","steam:287700")
+        resolve.assert_called_once_with("287700","Metal Gear Solid V")
+        self.assertEqual(info["qid"],"Q717600")
+        cache.delete("wiki-editions:v1:Q717600")

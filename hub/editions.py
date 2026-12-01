@@ -96,9 +96,9 @@ def metadata(title, source=""):
         return GTA
     qid = None
     if re.fullmatch(r"steam:[1-9]\d{0,9}",source):
-        qid = steam_item(source[5:],title)
+        qid = steam_item(source.partition(":")[2],title)
     if re.fullmatch(r"wiki:Q[1-9]\d{0,12}", source):
-        qid = source[5:]
+        qid = source.partition(":")[2]
     if not qid:
         matches = [r for r in candidates(title) if norm(title) in
                    {norm(r["label"]), norm(r.get("match",{}).get("text",""))}]
@@ -111,7 +111,8 @@ def metadata(title, source=""):
         return cached
     entity = wiki(action="wbgetentities", ids=qid, props="claims|labels", languages="en")["entities"][qid]
     claims = entity.get("claims",{})
-    if "Q7889" not in [value(s["mainsnak"])["id"] for s in values(claims,"P31")]:
+    kinds = {value(s["mainsnak"])["id"] for s in values(claims,"P31")}
+    if not kinds.intersection({"Q7889", "Q60997816"}):
         return {}
     ids = list(dict.fromkeys(value(s["mainsnak"])["id"] for s in values(claims,"P400")))[:50]
     names = NAMES.copy()
