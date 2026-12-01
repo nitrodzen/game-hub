@@ -8,14 +8,14 @@ from datetime import date
 from functools import lru_cache
 
 from django.core.cache import cache
-from django.db.models import Prefetch, Q
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from django.views.decorators.http import require_safe
 from PIL import Image, ImageDraw, ImageFont, ImageOps
 
-from .models import CoverThumbnail, Game, PlayPeriod, Share
+from .models import CoverThumbnail, Game, Share
+from .planner import calendar_ranges
 
 MONTHS = "Январь Февраль Март Апрель Май Июнь Июль Август Сентябрь Октябрь Ноябрь Декабрь".split()
 COLORS = ("#d5f86c","#a2baff","#f8b48a")
@@ -30,30 +30,32 @@ def month_start(value):
 
 def snapshot(share, month):
     last = month.replace(day=calendar.monthrange(month.year,month.month)[1])
-    periods = PlayPeriod.objects.filter(start__lte=last,end__gte=month)
-    games = Game.objects.filter(owner_id=share.owner_id).filter(
-        Q(deadline__range=(month,last)) | Q(pk__in=periods.values("game_id")) |
-        (Q(play_started__lte=last) & (Q(deadline__gte=month) | Q(deadline__isnull=True) | Q(play_started__gte=month)))
-    ).prefetch_related(Prefetch("periods",queryset=periods))
-    titles, days, thumbnails = [], {}, []
+    games = list(Game.objects.filter(owner_id=share.owner_id).select_related("coverthumbnail")
+                 .defer("coverthumbnail__image","note","catalog_info").prefetch_related("periods"))
+    windows = calendar_ranges(games)
+    titles, days, thumbnails, covers = [], {}, [], []
     deadlines = set()
-    games = games.select_related('coverthumbnail').defer('coverthumbnail__image')
-    for index, game in enumerate(games):
+    for game in games:
+        spans = [(p.start, p.end) for p in game.periods.all()]
+        if game.pk in windows:
+            start,end = windows[game.pk]
+            spans.append((start,end or last))
+        due = game.deadline and month <= game.deadline <= last
+        if due:
+            spans.append((game.deadline,game.deadline))
+            deadlines.add(game.deadline.day)
+        spans = [(max(a,month),min(b,last)) for a,b in spans if a <= last and b >= month]
+        if not spans:
+            continue
+        index = len(titles)
         titles.append(game.title)
         thumb = getattr(game,"coverthumbnail",None)
         thumbnails.append(thumb.pk if thumb and thumb.source==game.cover else None)
-        spans = [(p.start, p.end) for p in game.periods.all()]
-        if game.play_started:
-            spans.append((game.play_started, max(game.play_started,game.deadline or last)))
+        covers.append(game.cover if thumbnails[-1] else "")
         for start,end in spans:
-            if start > last or end < month:
-                continue
-            for n in range(max(start,month).day, min(end,last).day+1):
+            for n in range(start.day,end.day+1):
                 days.setdefault(n,set()).add(index)
-        if game.deadline and month <= game.deadline <= last:
-            days.setdefault(game.deadline.day,set()).add(index)
-            deadlines.add(game.deadline.day)
-    return {"name":share.owner.username,"month":month.isoformat(),"titles":titles,
+    return {"name":share.owner.username,"month":month.isoformat(),"titles":titles,"covers":covers,
             "days":{n:sorted(values) for n,values in days.items()}, "thumbnails":thumbnails, "deadlines":sorted(deadlines)}
 
 
@@ -131,11 +133,15 @@ def png(data):
     return output.getvalue()
 
 
+def preview_revision(data):
+    return hashlib.sha256(json.dumps(data,sort_keys=True).encode()).hexdigest()[:20]
+
+
 @require_safe
 def preview(request,token):
     share=get_object_or_404(Share.objects.select_related("owner"),token=token,scope="calendar")
     data=snapshot(share,month_start(request.GET.get("month")))
-    key="social-preview-art-v2:"+hashlib.sha256(json.dumps(data,sort_keys=True).encode()).hexdigest()
+    key="social-preview-chain-v1:"+preview_revision(data)
     content=cache.get(key)
     if content is None:
         content=png(data)

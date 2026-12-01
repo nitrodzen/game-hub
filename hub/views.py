@@ -117,16 +117,17 @@ def iso(value):
     return value.isoformat() if value else ""
 
 
-def game_data(game, scope="owner"):
+def game_data(game, scope="owner", window=None):
     data = {"id":game.pk, "title":game.title, "platform":game.platform, "cover":game.cover, "deadline":iso(game.deadline)}
     if scope != "calendar":
         data.update(progress=game.progress, release=game.release)
     if scope in ("owner","library"):
         data["queue"] = game.queue
     if scope in ("owner","calendar"):
-        data["automatic"] = [iso(game.play_started), iso(max(game.play_started,game.deadline)) if game.deadline else ""] if game.play_started else None
+        data["automatic"] = [iso(window[0]),iso(window[1])] if window else None
         data["periods"] = [[iso(period.start),iso(period.end)] for period in game.periods.all()]
     if scope == "owner":
+        data["start_override"] = iso(game.start_override)
         data["catalog_info"] = game.catalog_info
         data["source_id"] = game.source_id
         data["note"] = game.note
@@ -138,19 +139,25 @@ def game_data(game, scope="owner"):
 @require_safe
 def shell(request, token=None):
     context = {}
+    revision = None
     if token:
         share = get_object_or_404(Share.objects.select_related("owner"), token=token)
         if share.scope == "calendar":
-            from .previews import caption, month_start, snapshot
+            from .previews import caption, month_start, snapshot, preview_revision
             month = month_start(request.GET.get("month"))
-            _, description = caption(snapshot(share,month))
+            data = snapshot(share,month)
+            _, description = caption(data)
+            revision = preview_revision(data)
             origin = settings.GAMEHUB_ORIGIN
-            query = "?month=" + month.strftime("%Y-%m")
+            query = "?month=" + month.strftime("%Y-%m") + "&v=" + revision
             path = "/s/" + token + "/"
             context["social"] = {"title":"Игровой календарь · " + share.owner.username,
                                  "description":description, "url":origin+path+query,
                                  "image":origin+path+"preview.png"+query}
-    return render(request, "hub/index.html", context)
+    response = render(request, "hub/index.html", context)
+    if revision:
+        response["X-Calendar-Version"] = revision
+    return response
 
 
 @api(["GET"], public=True)
@@ -162,15 +169,18 @@ def state(request, token=None):
             games = games.filter(pk=share.game_id)
         if share.scope == "calendar":
             games = games.filter(models_calendar_filter()).distinct()
+        games = list(games.prefetch_related("periods"))
+        windows = planner.calendar_ranges(games) if share.scope == "calendar" else {}
         return {"mode":share.scope, "username":share.owner.username,
-                "games":[game_data(g, share.scope) for g in games.prefetch_related("periods")]}
+                "games":[game_data(g, share.scope,windows.get(g.pk)) for g in games]}
     if not request.user.is_authenticated:
         return {"mode":"guest"}
-    games = Game.objects.filter(owner=request.user).prefetch_related("periods")
+    games = list(Game.objects.filter(owner=request.user).prefetch_related("periods"))
+    windows = planner.calendar_ranges(games)
     shares = Share.objects.filter(owner=request.user).values("scope","game_id","token")
     preferences = PlatformPreferences.objects.filter(owner=request.user).first()
     platforms = preferences.platforms if preferences else sorted({game.platform for game in games})
-    return {"mode":"owner", "platforms": platforms, "username":request.user.username, "email":getattr(getattr(request.user,"verifiedaddress",None),"address",""), "games":[game_data(g) for g in games], "shares":list(shares)}
+    return {"mode":"owner", "platforms": platforms, "username":request.user.username, "email":getattr(getattr(request.user,"verifiedaddress",None),"address",""), "games":[game_data(g,window=windows.get(g.pk)) for g in games], "shares":list(shares)}
 
 
 def models_calendar_filter():
@@ -235,6 +245,14 @@ def edit_game(request, pk=None):
             game.queue = fields["queue"]
         if "deadline" in fields:
             game.deadline = parse_day(fields["deadline"]) if fields["deadline"] else None
+            if not game.deadline:
+                game.plan_anchor = game.start_override = None
+            elif not game.plan_anchor:
+                game.plan_anchor = timezone.localdate()
+        if "start_override" in fields:
+            game.start_override = parse_day(fields["start_override"]) if fields["start_override"] else None
+        if game.start_override and (not game.deadline or game.start_override > game.deadline):
+            raise ValidationError("Дата старта должна быть не позже срока прохождения.")
         game.save()
         if game.cover != previous_cover:
             CoverThumbnail.objects.filter(game=game).delete()
@@ -258,7 +276,29 @@ def edit_game(request, pk=None):
         planner.update_play_dates(game, was_tracking, previous_progress)
         if start != game.play_started:
             game.save(update_fields=["play_started"])
-    return {"game":game_data(game)}
+    windows = planner.calendar_ranges(list(Game.objects.filter(owner=request.user).prefetch_related("periods")))
+    return {"game":game_data(game,window=windows.get(game.pk))}
+
+
+@api(["POST"])
+def suggest_start(request):
+    fields = request.fields
+    deadline = parse_day(fields.get("deadline"))
+    games = list(Game.objects.filter(owner=request.user).prefetch_related("periods"))
+    if fields.get("id") is None:
+        candidate = Game(owner=request.user)
+        games.append(candidate)
+    else:
+        candidate = next((g for g in games if g.pk == fields["id"]),None)
+        if candidate is None:
+            raise Http404
+    candidate.deadline, candidate.start_override = deadline,None
+    candidate.platform = string(fields,"platform",90,True)
+    candidate.queue = fields.get("queue",candidate.queue)
+    if candidate.queue not in QUEUES:
+        raise ValidationError("Неизвестная очередь.")
+    span = planner.calendar_ranges(games).get(candidate.pk)
+    return {"start":iso(span[0]) if span else ""}
 
 
 @api(["POST"])

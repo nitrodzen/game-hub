@@ -113,7 +113,7 @@ class ShelfTests(TestCase):
         buffer=io.BytesIO()
         Image.new("RGB",(200,100),(240,17,110)).save(buffer,"PNG")
         CoverThumbnail.objects.create(game_id=saved["id"],source=source,image=buffer.getvalue())
-        self.post("games",{"title":"Another month","platform":"PS5","deadline":"2027-02-11"})
+        self.post("games",{"title":"Another month","platform":"PS5","deadline":"2027-02-11","start_override":"2027-02-01"})
         t=self.post("sharing",{"scope":"calendar","enabled":True}).json()["token"]
         path=f"/s/{t}/"
         guest=Client()
@@ -180,3 +180,40 @@ class ShelfTests(TestCase):
         resolve.assert_called_once_with("287700","Metal Gear Solid V")
         self.assertEqual(info["qid"],"Q717600")
         cache.delete("wiki-editions:v1:Q717600")
+    def test_deadline_chain_and_manual_start(self):
+        from datetime import date
+        from .models import Share
+        from .previews import snapshot
+        def add(title, platform, deadline, **args):
+            return self.post("games",dict(title=title,platform=platform,deadline=deadline,**args)).json()["game"]["id"]
+        with patch("hub.planner.timezone.localdate",return_value=date(2026,12,1)):
+            rising=add("Rising","ПК","2026-12-06",progress=1)
+            titan=add("Titanfall","ПК","2026-12-13")
+            halo=add("Halo","ПК","2026-12-27")
+            re=add("RE2","ПК / VR","2027-01-05")
+            gta=add("GTA","PS5 Pro","2027-01-31")
+        self.post("sharing",{"scope":"calendar","enabled":True})
+        share=Share.objects.get(owner=self.owner)
+        def ranges():
+            shared=self.client.get("/api/shared/"+share.token+"/").json()
+            return {g["id"]:g["automatic"] for g in shared["games"]}
+        self.assertEqual(ranges(),{rising:["2026-12-01","2026-12-06"],titan:["2026-12-07","2026-12-13"],
+                                   halo:["2026-12-14","2026-12-27"],re:["2026-12-28","2027-01-05"],gta:["2026-12-01","2027-01-31"]})
+        dec=snapshot(share,date(2026,12,1))
+        self.assertEqual({dec["titles"][i] for i in dec["days"][13]},{"Titanfall","GTA"})
+        url="/s/"+share.token+"/?month=2026-12"
+        version=self.client.head(url)["X-Calendar-Version"]
+        self.post(f"games/{titan}",{"start_override":"2026-12-04"})
+        self.assertEqual(ranges()[titan][0],"2026-12-04")
+        self.assertNotEqual(self.client.head(url)["X-Calendar-Version"],version)
+        self.assertEqual(self.post(f"games/{titan}",{"start_override":"2026-12-14"}).status_code,400)
+        self.post(f"games/{titan}",{"start_override":"","deadline":"2026-12-15"})
+        self.assertEqual(ranges()[halo][0],"2026-12-16")
+        self.assertEqual(self.post("plan-start",{"id":halo,"deadline":"2026-12-27","platform":"ПК","queue":"В очереди"}).json()["start"],"2026-12-16")
+        self.post(f"games/{titan}",{"queue":"Отложена"})
+        self.assertEqual(ranges()[halo][0],"2026-12-07")
+        self.post(f"games/{halo}",{"deadline":""})
+        self.assertIsNone(ranges().get(halo))
+        with patch("hub.planner.timezone.localdate",return_value=date(2026,12,4)):
+            self.post(f"games/{rising}",{"progress":3})
+        self.assertEqual(ranges()[re][0],"2026-12-05")

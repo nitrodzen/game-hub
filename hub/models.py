@@ -15,6 +15,8 @@ class Game(models.Model):
     deadline = models.DateField(null=True)
     note = models.CharField(max_length=1200, blank=True)
 
+    plan_anchor = models.DateField(null=True)
+    start_override = models.DateField(null=True)
     play_started = models.DateField(null=True)
     catalog_info = models.JSONField(default=dict, db_default={}, blank=True)
 
