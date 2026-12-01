@@ -98,3 +98,18 @@ main:has(.month){width:min(97%,1800px);margin:0 auto;min-height:0;flex:1;display
 .psn-steps li::marker {color:var(--lime);font-weight:bold}
 .psn-steps p {margin:5px 0 9px;line-height:1.45}
 .psn-steps input {width:23ch;max-width:100%;font-family:monospace}
+
+.service-list {display:grid;gap:10px;container-type:inline-size}
+.service-row {display:grid;grid-template-columns:42px minmax(0,1fr) auto;align-items:center;gap:12px;padding:14px;border:1px solid var(--line);border-radius:12px}
+.service-logo {display:grid;place-items:center;width:42px;height:42px;border-radius:10px;background:#30333f;color:#f5f6fc}
+.service-logo svg {width:27px;height:27px}
+.service-info {display:grid;gap:4px;overflow-wrap:anywhere}
+.service-info h3 {margin:0;font-size:1rem}
+.service-info small,.service-status {color:var(--muted);font-size:.8rem;line-height:1.35}
+.service-status.connected::before {content:"";display:inline-block;width:6px;height:6px;margin-right:6px;vertical-align:middle;border-radius:50%;background:var(--lime)}
+.service-actions {display:flex;flex-wrap:wrap;gap:4px}
+@container (max-width:360px) {
+  .service-row {grid-template-columns:36px minmax(0,1fr);gap:8px 10px;padding:12px}
+  .service-logo {width:36px;height:36px}
+  .service-actions {grid-column:2}
+}

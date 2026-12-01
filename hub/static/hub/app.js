@@ -80,13 +80,34 @@ function gameStats(g){
   const names={steam:"Steam",xbox:"Xbox",psn:"PlayStation"};
   return Object.entries(sources).map(([id,stats])=>`<small class="muted">${esc(sourceSummary(names[id]||id,stats))}</small>`).join("");
 }
+function accountRow(name, icon, account, action, pending=false){
+  const status=account ? (account.handle || "Подключён") : (pending ? "Ожидает подтверждения" : "Не подключён");
+  const detail=account && (account.error || account.sync_error || (account.updated
+    ? "Обновлено "+new Date(account.updated).toLocaleString("ru",{day:"numeric",month:"short",hour:"2-digit",minute:"2-digit"})
+    : "В очереди на синхронизацию"));
+  return `<section class="service-row" aria-label="${esc(name)}">
+    <span class="service-logo"><svg aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="${document.body.dataset.platformIcons}#${icon}"></use></svg></span>
+    <div class="service-info"><h3>${esc(name)}</h3><span class="service-status${account?" connected":""}">${esc(status)}</span>
+    ${detail?`<small>${esc(detail)}</small>`:""}</div><div class="service-actions">${action}</div></section>`;
+}
 async function connections(){
   const data=await api("connections");
   const ps=data.accounts.find(row=>row.provider==="psn");
   const xbox=data.accounts.find(row=>row.provider==="xbox");
-  const xboxRow=xbox?`<strong>${esc(xbox.handle)}</strong><small>${esc(xbox.error||(xbox.updated?"Обновлено "+new Date(xbox.updated).toLocaleString("ru"):"Первая синхронизация в очереди"))}</small>${btn("Обновить","xboxSync")}${btn("Отключить","disconnectPlatform","xbox","link")}`
-    :data.xbox_ready?btn("Подключить Xbox","xboxStart"):"";
-  open("Игровые аккаунты",`<div class="stack"><div><h3>ПК</h3>${btn("Steam","steam")}</div>${xboxRow ? `<div><h3>Xbox</h3>${xboxRow}</div>` : ""}<div><h3>PlayStation</h3>${ps?`<strong>${esc(ps.handle)}</strong><small>${esc(ps.error||(ps.updated?"Обновлено "+new Date(ps.updated).toLocaleString("ru"):"В очереди на синхронизацию"))}</small>${btn("Отключить","disconnectPlatform","psn","link")}`:`<form id="psnStart" class="stack"><label>PSN Online ID<input name="handle" required maxlength="32" value="${esc(data.psn_pending_handle)}" autocomplete="off"></label><small>Публичные трофеи по играм с полки через <a href="https://psray.net/" target="_blank" rel="noreferrer">PSRay</a>.</small><button>${data.psn_pending_handle?"Продолжить подключение":"Получить код"}</button><p class="error"></p></form>`}</div></div>`);
+  const rows=[accountRow("Steam","steam",data.steam,btn(data.steam?"Библиотека":"Подключить","steam"))];
+  if(xbox || data.xbox_ready){
+    const action=xbox ? btn("Обновить","xboxSync")+btn("Отключить","disconnectPlatform","xbox","link") : btn("Подключить","xboxStart");
+    rows.push(accountRow("Xbox","xbox",xbox,action));
+  }
+  const pending=data.psn_pending_handle;
+  const psAction=ps ? btn("Отключить","disconnectPlatform","psn") : btn(pending?"Продолжить":"Подключить","psnSetup",pending);
+  rows.push(accountRow("PlayStation","playstation",ps,psAction,Boolean(pending)));
+  open("Игровые аккаунты",`<div class="service-list">${rows.join("")}</div>`);
+}
+function psnSetup(handle){
+  open("Подключение PlayStation",`<form id="psnStart" class="stack"><label>PSN Online ID<input name="handle" required maxlength="32" value="${esc(handle)}" autocomplete="off"></label>
+    <small>Публичные трофеи по играм с полки через <a href="https://psray.net/" target="_blank" rel="noreferrer">PSRay</a>.</small>
+    <button>${handle?"Продолжить подключение":"Получить код"}</button><p class="error"></p></form>`);
 }
 let steamPage=0,steamMatches=false,steamSequence=0,steamSearchTimer;
 async function steamPanel(){
@@ -422,6 +443,7 @@ document.addEventListener("click",async e=>{
       catch { input.focus(); input.select(); target.textContent="Скопируй выделенный код"; }
       break;
     }
+    case "psnSetup":psnSetup(arg);break;
     case "connections":await connections();break;
     case "xboxSync":await api("xbox/sync",{});await connections();notice("Обновление в очереди");break;
     case "xboxStart":{const data=await api("xbox/start",{});location.assign(data.url);break;}

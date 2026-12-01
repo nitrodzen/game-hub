@@ -10,7 +10,7 @@ from django.shortcuts import redirect
 from django.views.decorators.http import require_GET
 
 from . import psray
-from .models import PlatformLibrary
+from .models import PlatformLibrary, SteamAccount
 from .platform_sync import cipher, xbox_api
 from .views import api, throttle
 
@@ -26,7 +26,8 @@ def pending_psn(request):
 def accounts(request):
     rows = PlatformLibrary.objects.filter(owner=request.user).values("provider", "handle", "updated", "error")
     pending = pending_psn(request)
-    return {"psn_pending_handle":pending[1] if pending else "", "accounts":list(rows), "xbox_ready":bool(os.getenv("GAMEHUB_XBL_PUBLIC") and os.getenv("GAMEHUB_XBL_SECRET"))}
+    steam = SteamAccount.objects.filter(owner=request.user).values("updated", "sync_error").first()
+    return {"steam":steam, "psn_pending_handle":pending[1] if pending else "", "accounts":list(rows), "xbox_ready":bool(os.getenv("GAMEHUB_XBL_PUBLIC") and os.getenv("GAMEHUB_XBL_SECRET"))}
 
 
 @api(["POST"])
