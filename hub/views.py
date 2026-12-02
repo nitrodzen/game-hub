@@ -219,7 +219,9 @@ def edit_game(request, pk=None):
     fields = request.fields
     info = {}
     new_steam_link = None
-    if fields.get("metadata") is True:
+    wiki_without_cover = (not pk and not fields.get("cover") and
+                          str(fields.get("source_id", "")).startswith("wiki:"))
+    if fields.get("metadata") is True or wiki_without_cover:
         title = string(fields, "title", 220, True)
         source = string(fields,"source_id",100)
         try:
@@ -248,6 +250,8 @@ def edit_game(request, pk=None):
         previous_cover = game.cover
         if "cover" in fields:
             game.cover = checked_cover(string(fields,"cover",500))
+        if not game.cover and info.get("cover"):
+            game.cover = checked_cover(info["cover"])
         if "progress" in fields:
             progress = fields["progress"]
             if type(progress) is not int or progress not in range(4):
@@ -298,6 +302,7 @@ def edit_game(request, pk=None):
             refresh_stats(new_steam_link)
         except ValidationError:
             pass  # The scheduled sync will retry. The card is already saved.
+        game.refresh_from_db()
     windows = planner.calendar_ranges(list(Game.objects.filter(owner=request.user).prefetch_related("periods")))
     return {"game":game_data(game,window=windows.get(game.pk))}
 

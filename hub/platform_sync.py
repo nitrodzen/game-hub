@@ -14,11 +14,12 @@ from urllib.request import Request
 from cryptography.fernet import Fernet, InvalidToken
 from django.conf import settings
 from django.core.exceptions import ValidationError
+from django.db import transaction
 from django.db.models import F, Q
 from django.utils import timezone
 
-from . import catalog, editions, psray
-from .models import PlatformLibrary
+from . import catalog, editions, planner, psray
+from .models import Game, PlatformLibrary
 from .steam_shelf import PC_LABELS
 
 
@@ -125,8 +126,12 @@ def shelf_family(platform):
 
 
 def shelf_index(owner):
+    return snapshot_index(PlatformLibrary.objects.filter(owner=owner).only("provider","games"))
+
+
+def snapshot_index(accounts):
     entries = defaultdict(dict)
-    for account in PlatformLibrary.objects.filter(owner=owner).only("provider","games"):
+    for account in accounts:
         for game in account.games:
             if all(game.get(k) is None for k in ("minutes","total","unlocked")):
                 continue
@@ -135,6 +140,23 @@ def shelf_index(owner):
                 group[account.provider] = None if account.provider in group else {
                     k:game.get(k) for k in ("minutes","total","unlocked")}
     return entries
+
+
+def finish_snapshot(account):
+    complete = {key for key, sources in snapshot_index([account]).items()
+                if any(s and s["total"] and s["total"] == s["unlocked"] for s in sources.values())}
+    if complete:
+        games = Game.objects.filter(owner_id=account.owner_id).exclude(progress=3)
+        ids = [g.pk for g in games.only("title","platform")
+               if (shelf_family(g.platform), editions.norm(g.title)) in complete]
+        planner.finish_verified(games.filter(pk__in=ids))
+
+
+@transaction.atomic
+def store_snapshot(claimed, account, games, error, now):
+    if claimed.update(games=games, updated=now, error=error) and not error:
+        account.games = games
+        finish_snapshot(account)
 
 
 def refresh_due():
@@ -150,7 +172,7 @@ def refresh_due():
         except ValidationError as exc:
             claimed.update(error=exc.messages[0])
         else:
-            claimed.update(games=games, updated=now, error=error)
+            store_snapshot(claimed, account, games, error, now)
     due = PlatformLibrary.objects.filter(provider="xbox").filter(
         Q(updated__isnull=True) | Q(updated__lt=now-timedelta(hours=12))).filter(
         Q(attempted__isnull=True) | Q(attempted__lt=now-timedelta(hours=1)))
@@ -163,4 +185,4 @@ def refresh_due():
         except ValidationError as exc:
             claimed.update(error=exc.messages[0])
         else:
-            claimed.update(games=games, updated=timezone.now(), error="")
+            store_snapshot(claimed, account, games, "", timezone.now())

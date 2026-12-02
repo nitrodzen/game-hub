@@ -34,6 +34,19 @@ def update_play_dates(game, was_tracking, previous_progress):
         PlayPeriod.objects.get_or_create(game=game, start=today, end=today)
 
 
+def finish_verified(games):
+    """Apply a confirmed achievement completion inside the caller's transaction."""
+    for game in games.exclude(progress=3):
+        previous = game.progress
+        tracking = tracks_days(game)
+        game.progress = 3
+        if game.queue == "Отложена":
+            game.queue = "В очереди"
+        if game.play_started:
+            update_play_dates(game, tracking, previous)
+        game.save(update_fields=["progress", "queue", "play_started"])
+
+
 def place_in_lane(game, target):
     if target not in LANES:
         raise ValidationError("Выбери раздел полки.")

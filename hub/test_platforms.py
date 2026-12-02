@@ -72,6 +72,15 @@ class ConsoleTests(TestCase):
         self.assertEqual([g["id"] for g in games if g["services"]],[card.pk])
         self.assertEqual(games[0]["services"]["psn"]["unlocked"],15)
         self.assertIsNone(games[0]["services"]["psn"]["minutes"])
+        card.refresh_from_db()
+        self.assertEqual(card.progress,0)
+        account=PlatformLibrary.objects.get()
+        for unlocked,total,expected in [(0,0,0),(35,35,3)]:
+            account.games[0].update(unlocked=unlocked,total=total)
+            sync.finish_snapshot(account)
+            card.refresh_from_db()
+            self.assertEqual(card.progress,expected)
+        self.assertEqual(Game.objects.get(platform="ПК").progress,0)
         account=PlatformLibrary.objects.get()
         account.games[0]["checked"]=0
         account.attempted=None

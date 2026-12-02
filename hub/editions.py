@@ -105,7 +105,7 @@ def metadata(title, source=""):
         if len(matches) != 1:
             return {}
         qid = matches[0]["id"]
-    key = "wiki-editions:v1:" + qid
+    key = "wiki-editions:v2:" + qid
     cached = cache.get(key)
     if cached is not None:
         return cached
@@ -135,6 +135,11 @@ def metadata(title, source=""):
                 editions[platform] = min(entry, editions.get(platform,entry))
     info = {"platforms":[names[i] for i in ids if i in names], "releases":{p:v[1] for p,v in editions.items()},
             "first_release":min(dates)[1] if dates else "", "source":"Wikidata", "qid":qid}
+    app_ids = {value(s["mainsnak"]) for s in values(claims,"P1733")}
+    if len(app_ids) == 1:
+        app_id = app_ids.pop()
+        if isinstance(app_id, str) and re.fullmatch(r"[1-9]\d{0,9}", app_id):
+            info["cover"] = f"https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/{app_id}/header.jpg"
     if qid == "Q4267401":
         # https://www.thewitcher.com/us/en/news/46916/the-witcher-3-wild-hunt-next-gen-update-global-release-timings
         info["releases"].update({"PS5":"14.12.2022", "Xbox Series X|S":"14.12.2022"})

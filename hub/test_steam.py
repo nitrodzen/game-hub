@@ -40,6 +40,17 @@ class SteamTests(TestCase):
         self.assertEqual(SteamAccount.objects.get(owner=self.owner).steam_id,identity.rsplit("/",1)[1])
         self.assertEqual(self.client.get(url,params).url,"/#steam-expired")
 
+    def test_wiki_card_without_cover_uses_steam_store_id(self):
+        def claim(value):
+            return {"mainsnak":{"datavalue":{"value":value}}}
+        entity = {"claims":{"P31":[claim({"id":"Q7889"})], "P1733":[claim("1091500")]}}
+        with patch("hub.editions.wiki",return_value={"entities":{"Q3182559":entity}}):
+            response = self.client.post("/api/games/", {"title":"Cyberpunk 2077","platform":"ПК",
+                "source_id":"wiki:Q3182559","cover":""}, content_type="application/json")
+        self.assertEqual(response.status_code,200)
+        self.assertEqual(response.json()["game"]["cover"],
+            "https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/1091500/header.jpg")
+
     def test_select_sync_and_unlink(self):
         account=SteamAccount.objects.create(owner=self.owner,steam_id="76561198000000000")
         game=Game.objects.create(owner=self.owner,title="Custom name",platform="ПК / VR",progress=1,
@@ -99,6 +110,9 @@ class SteamTests(TestCase):
         with patch.object(steam,"web_api",return_value=achievements) as first_fetch:
             copy=save(title="FIRST",platform="Steam Deck")
             self.assertEqual(copy["steam"],{"minutes":142,"total":1,"unlocked":1})
+            self.assertEqual(copy["progress"],3)
+            self.assertEqual(Game.objects.get(pk=pc["id"]).progress,3)
+            self.assertEqual(Game.objects.get(pk=console["id"]).progress,0)
             first_fetch.assert_called_once_with("ISteamUserStats/GetPlayerAchievements",steamid=account.steam_id,appid=100)
             ambiguous=save(title="Second",platform="ПК")
             self.assertNotIn("steam",ambiguous)

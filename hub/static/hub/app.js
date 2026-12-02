@@ -138,7 +138,7 @@ async function steamRows(){
   if(field.isConnected&&seq===steamSequence)showSteamRows(data);
 }
 function card(g){
-  return `<article class="game s${g.progress}" data-game="${g.id}" ${owner()?'draggable="true" tabindex="0" aria-description="Перетащи карточку или нажми Alt и стрелку для перемещения"':""}><div class="art"><span aria-hidden="true">✦</span>${img(g)}</div><div class="body"><div class="meta">${platformLabel(g.platform)}<span class="queue">${esc(g.queue||"")}</span></div><h3>${esc(g.title)}</h3>${gameStats(g)}${g.release?`<small class="release">${esc(g.release)}</small>`:""}<div class="progress"><span>${labels[g.progress]}</span>${owner()?`<input type="range" min="0" max="3" step="1" value="${g.progress}" aria-label="Прогресс — ${esc(g.title)}" aria-valuetext="${labels[g.progress]}" data-slider="${g.id}">`:""}</div>${g.deadline?`<small class="muted">⚑ ${g.automatic?.[0]?fmt(g.automatic[0])+" — ":"До "}${fmt(g.deadline)}</small>`:""}<div class="actions">${btn(owner()?"Изменить":"Подробнее","edit",g.id)}${owner()?btn("Ссылка","share","card:"+g.id,"link"):""}</div></div></article>`;
+  return `<article class="game s${g.progress}" data-game="${g.id}" ${owner()?'draggable="true" tabindex="0" aria-description="Перетащи карточку или нажми Alt и стрелку для перемещения"':""}><div class="art"><span aria-hidden="true">✦</span>${img(g)}</div><div class="body"><div class="meta">${platformLabel(g.platform)}${visibleQueue(g)?`<span class="queue">${esc(visibleQueue(g))}</span>`:""}</div><h3>${esc(g.title)}</h3>${gameStats(g)}${g.release?`<small class="release">${esc(g.release)}</small>`:""}<div class="progress"><span>${labels[g.progress]}</span>${owner()?`<input type="range" min="0" max="3" step="1" value="${g.progress}" aria-label="Прогресс — ${esc(g.title)}" aria-valuetext="${labels[g.progress]}" data-slider="${g.id}">`:""}</div>${g.deadline?`<small class="muted">⚑ ${g.automatic?.[0]?fmt(g.automatic[0])+" — ":"До "}${fmt(g.deadline)}</small>`:""}<div class="actions">${btn(owner()?"Изменить":"Подробнее","edit",g.id)}${owner()?btn("Ссылка","share","card:"+g.id,"link"):""}</div></div></article>`;
 }
 const commonPlatforms=["ПК","ПК / VR","PS5","PS5 Pro","PS4","Xbox Series X|S","Xbox One","Switch","Switch 2","Steam Deck","macOS","Linux"];
 const families={"PS5 Pro":"PS5","ПК / VR":"ПК","Xbox Series":"Xbox Series X|S"};
@@ -175,6 +175,7 @@ function library(){
   <div class="tools"><input type="search" id="search" aria-label="Поиск по полке" placeholder="Найти игру…" value="${esc(query)}"><select id="queue" aria-label="Очередь"><option value="">Вся очередь</option>${queues.map(q=>opt(q,queue)).join("")}</select></div>`}<div id="list"></div>`;
   renderList();
 }
+const visibleQueue=g=>g.progress===0 || g.queue==="Отложена" ? g.queue : "";
 const sideLanes=["finished","paused"];
 const openSides=new Map();
 function sidePreference(){
@@ -195,7 +196,7 @@ function toggleLane(lane){
   $(`[data-action="toggleLane"][data-arg="${lane}"]`).focus({preventScroll:true});
 }
 function renderList(){
-  const games=state.games.filter(g=>(!platform||g.platform===platform)&&(!queue||g.queue===queue)&&g.title.toLocaleLowerCase().includes(query.toLocaleLowerCase()));
+  const games=state.games.filter(g=>(!platform||g.platform===platform)&&(!queue||visibleQueue(g)===queue)&&g.title.toLocaleLowerCase().includes(query.toLocaleLowerCase()));
   if(state.mode==="card"){ $("#list").innerHTML=games.map(card).join("");return; }
   const {opened}=sidePreference();
   function section(key){

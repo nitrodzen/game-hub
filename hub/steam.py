@@ -19,7 +19,7 @@ from django.utils import timezone
 from django.utils.crypto import constant_time_compare
 from django.views.decorators.http import require_GET
 
-from . import artwork, catalog
+from . import artwork, catalog, planner
 from .steam_shelf import reconcile
 from .models import Game, SteamAccount, SteamLinkRequest, SteamStats
 from .views import api, throttle
@@ -158,7 +158,11 @@ def refresh_stats(stats):
     player=data.get("playerstats",{})
     if player.get("success") and isinstance(player.get("achievements"),list):
         items=player["achievements"]
-        group.filter(checked=now).update(total=len(items),unlocked=sum(a.get("achieved")==1 for a in items))
+        unlocked = sum(a.get("achieved")==1 for a in items)
+        current = group.filter(checked=now)
+        with transaction.atomic():
+            if current.update(total=len(items), unlocked=unlocked) and items and unlocked==len(items):
+                planner.finish_verified(Game.objects.filter(pk__in=current.values("game_id")))
     return True
 
 
