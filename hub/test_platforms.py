@@ -43,6 +43,9 @@ class ConsoleTests(TestCase):
         self.assertNotIn(account.credential, str(self.client.get("/api/connections/").json()))
         share=Share.objects.create(owner=self.owner,scope="library",token="public-console-test")
         self.assertNotIn("services",self.client.get("/api/shared/"+share.token+"/").json()["games"][0])
+        share=Share.objects.create(owner=self.owner,scope="card",game=pc,token="single-console-card")
+        public=self.client.get("/api/shared/"+share.token+"/").json()["games"][0]
+        self.assertEqual(public["services"],{"xbox":{"minutes":142,"unlocked":2,"total":60}})
         PlatformLibrary.objects.update(attempted=timezone.now()-timedelta(days=2),updated=timezone.now()-timedelta(days=1))
         with patch.object(sync,"xbox_api", side_effect=sync.ValidationError("Unavailable")):
             sync.refresh_due()

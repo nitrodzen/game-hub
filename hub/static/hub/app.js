@@ -137,8 +137,13 @@ async function steamRows(){
   const data=await api("steam/library",undefined,{q:field.value,page:steamPage,matches:steamMatches?"1":"0"});
   if(field.isConnected&&seq===steamSequence)showSteamRows(data);
 }
+function shareCardButton(game){
+  return `<button type="button" class="link share-card" data-action="share" data-arg="card:${esc(game.id)}" title="Поделиться" aria-label="Поделиться игрой ${esc(game.title)}">
+    <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15V3m-4 4 4-4 4 4M7.5 10H5v11h14V10h-2.5"/></svg>
+  </button>`;
+}
 function card(g){
-  return `<article class="game s${g.progress}" data-game="${g.id}" ${owner()?'draggable="true" tabindex="0" aria-description="Перетащи карточку или нажми Alt и стрелку для перемещения"':""}><div class="art"><span aria-hidden="true">✦</span>${img(g)}</div><div class="body"><div class="meta">${platformLabel(g.platform)}${visibleQueue(g)?`<span class="queue">${esc(visibleQueue(g))}</span>`:""}</div><h3>${esc(g.title)}</h3>${gameStats(g)}${g.release?`<small class="release">${esc(g.release)}</small>`:""}<div class="progress"><span>${labels[g.progress]}</span>${owner()?`<input type="range" min="0" max="3" step="1" value="${g.progress}" aria-label="Прогресс — ${esc(g.title)}" aria-valuetext="${labels[g.progress]}" data-slider="${g.id}">`:""}</div>${g.deadline?`<small class="muted">⚑ ${g.automatic?.[0]?fmt(g.automatic[0])+" — ":"До "}${fmt(g.deadline)}</small>`:""}<div class="actions">${btn(owner()?"Изменить":"Подробнее","edit",g.id)}${owner()?btn("Ссылка","share","card:"+g.id,"link"):""}</div></div></article>`;
+  return `<article class="game s${g.progress}" data-game="${g.id}" ${owner()?'draggable="true" tabindex="0" aria-description="Перетащи карточку или нажми Alt и стрелку для перемещения"':""}><div class="art"><span aria-hidden="true">✦</span>${img(g)}</div><div class="body"><div class="meta">${platformLabel(g.platform)}${visibleQueue(g)?`<span class="queue">${esc(visibleQueue(g))}</span>`:""}</div><h3>${esc(g.title)}</h3>${gameStats(g)}${g.release?`<small class="release">${esc(g.release)}</small>`:""}<div class="progress"><span>${labels[g.progress]}</span>${owner()?`<input type="range" min="0" max="3" step="1" value="${g.progress}" aria-label="Прогресс — ${esc(g.title)}" aria-valuetext="${labels[g.progress]}" data-slider="${g.id}">`:""}</div>${g.deadline?`<small class="muted">⚑ ${g.automatic?.[0]?fmt(g.automatic[0])+" — ":"До "}${fmt(g.deadline)}</small>`:""}<div class="actions">${btn(owner()?"Изменить":"Подробнее","edit",g.id)}${owner()?shareCardButton(g):""}</div></div></article>`;
 }
 const commonPlatforms=["ПК","ПК / VR","PS5","PS5 Pro","PS4","Xbox Series X|S","Xbox One","Switch","Switch 2","Steam Deck","macOS","Linux"];
 const families={"PS5 Pro":"PS5","ПК / VR":"ПК","Xbox Series":"Xbox Series X|S"};
@@ -256,7 +261,7 @@ function refreshPlanStart(form){
 }
 function editor(g={}){
   if(!owner()){
-    open(g.title,`<div class="stack"><div class="art">${img(g,false)}</div><p>${platformLabel(g.platform)} · ${labels[g.progress]}</p>${g.release?`<p>Релиз · ${esc(g.release)}</p>`:""}${g.deadline?`<p>Пройти до ${fmt(g.deadline)}</p>`:""}</div>`);return;
+    open(g.title,`<div class="stack"><div class="art">${img(g,false)}</div><p>${platformLabel(g.platform)} · ${labels[g.progress]}</p>${gameStats(g)}${g.release?`<p>Релиз · ${esc(g.release)}</p>`:""}${g.deadline?`<p>Пройти до ${fmt(g.deadline)}</p>`:""}</div>`);return;
   }
   open(g.id?"Карточка игры":"Новая карточка",`<form id="editor" class="stack"><label>Название<input name="title" maxlength="220" required value="${esc(g.title)}"></label>${gameStats(g)}<fieldset><legend>Платформа</legend><div class="edition-choices chips"></div><small class="edition-source muted"></small><details class="override"><summary>Другие платформы и ручной выбор</summary><div class="other-editions chips"></div><label>Название платформы<input id="customPlatform" maxlength="90" placeholder="Например, PS5 Pro"></label></details><input type="hidden" name="platform"></fieldset><details class="release-field" ${g.release?"open":""}><summary>Дата релиза</summary><input name="release" aria-label="Дата релиза" maxlength="100" value="${esc(g.release)}"></details><label>Очередь<select name="queue">${queues.map(q=>opt(q,g.queue||queues[0])).join("")}</select></label><div class="two"><label>Начать с<input type="date" name="start_override" max="${esc(g.deadline)}" value="${esc(g.start_override||g.automatic?.[0])}" ${g.deadline?"":"disabled"}></label><label>Пройти до<input type="date" name="deadline" value="${esc(g.deadline)}"></label></div><div><small class="muted">Старт считается по дедлайнам игр на этой платформе. Дату можно передвинуть вручную.</small> <button type="button" class="link reset-start" data-action="autoStart" ${g.start_override?"":"hidden"}>Вернуть автостарт</button></div><label>Личная заметка<textarea name="note" maxlength="1200">${esc(g.note)}</textarea></label>${g.periods?.length?`<details><summary>Сохранённые игровые дни</summary><div id="periods" class="stack"></div></details>`:""}<p class="error" role="alert"></p><div class="actions"><button class="primary">Сохранить</button>${g.id?btn("Удалить игру","confirmDelete",g.id,"link danger"):""}</div></form>`);
   const form=$("#editor");
@@ -312,7 +317,7 @@ async function sharing(arg){
   const [scope,id]=arg.split(":"), game_id=Number(id)||null;
   const item=state.shares.find(s=>s.scope===scope && s.game_id===game_id);
   const scopeName={card:"Карточка",library:"Полка",calendar:"Календарь"}[scope];
-  const info={card:"Друг увидит игру, платформу, релиз, прогресс и срок прохождения.",library:"Друг увидит игры, очередь, платформы, релизы, прогресс и сроки всей коллекции.",calendar:"Друг увидит запланированные игры и сроки прохождения по дням."}[scope];
+  const info={card:"Друг увидит прогресс игры, срок прохождения, а также часы и достижения из подключённых аккаунтов, если они доступны.",library:"Друг увидит игры, очередь, платформы, релизы, прогресс и сроки всей коллекции.",calendar:"Друг увидит запланированные игры и сроки прохождения по дням."}[scope];
   let monthQuery=scope==="calendar"?"?month="+dayKey(new Date(month.getFullYear(),month.getMonth(),1)).slice(0,7):"";
   const base=item?location.origin+"/s/"+item.token+"/":"";
   if(item&&scope==="calendar"){

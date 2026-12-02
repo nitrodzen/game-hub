@@ -113,3 +113,7 @@ main:has(.month){width:min(97%,1800px);margin:0 auto;min-height:0;flex:1;display
   .service-logo {width:36px;height:36px}
   .service-actions {grid-column:2}
 }
+
+.game .actions .share-card {display:inline-grid;place-items:center;min-width:36px;min-height:36px;padding:7px}
+.share-card svg {width:19px;height:19px}
+@media (pointer:coarse){.game .actions .share-card {min-width:44px;min-height:44px}}

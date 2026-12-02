@@ -81,6 +81,11 @@ class SteamTests(TestCase):
         share=Share.objects.create(owner=self.owner,scope="library",token="steam-test")
         public=Client().get("/api/shared/"+share.token+"/").json()
         self.assertNotIn("steam",public["games"][0])
+        card_share=Share.objects.create(owner=self.owner,scope="card",game=game,token="card-stats")
+        cards=Client().get("/api/shared/"+card_share.token+"/").json()["games"]
+        self.assertEqual([card["id"] for card in cards],[game.pk])
+        self.assertEqual(cards[0]["steam"],row["steam"])
+        self.assertNotIn("note",cards[0])
         SteamAccount.objects.filter(pk=account.pk).update(attempted=timezone.now()-timedelta(days=1))
         with patch.object(steam,"web_api",return_value={"response":{}}):
             self.assertEqual(self.post("sync").status_code,400)

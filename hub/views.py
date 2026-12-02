@@ -119,7 +119,7 @@ def iso(value):
     return value.isoformat() if value else ""
 
 
-def game_data(game, scope="owner", window=None):
+def game_data(game, scope="owner", window=None, service_index=None):
     data = {"id":game.pk, "title":game.title, "platform":game.platform, "cover":game.cover, "deadline":iso(game.deadline)}
     if scope != "calendar":
         data.update(progress=game.progress, release=game.release)
@@ -128,10 +128,14 @@ def game_data(game, scope="owner", window=None):
     if scope in ("owner","calendar"):
         data["automatic"] = [iso(window[0]),iso(window[1])] if window else None
         data["periods"] = [[iso(period.start),iso(period.end)] for period in game.periods.all()]
-    if scope == "owner":
+    if scope in ("owner","card"):
         stats = getattr(game,"steamstats",None)
         if stats:
             data["steam"] = {"minutes":stats.minutes,"unlocked":stats.unlocked,"total":stats.total}
+        if service_index is not None:
+            sources = service_index.get((shelf_family(game.platform), editions.norm(game.title)), {})
+            data["services"] = {name:stats for name,stats in sources.items() if stats}
+    if scope == "owner":
         data["start_override"] = iso(game.start_override)
         data["catalog_info"] = game.catalog_info
         data["source_id"] = game.source_id
@@ -170,14 +174,16 @@ def state(request, token=None):
     if token:
         share = get_object_or_404(Share.objects.select_related("owner"), token=token)
         games = Game.objects.filter(owner=share.owner)
+        service_index = None
         if share.scope == "card":
-            games = games.filter(pk=share.game_id)
+            games = games.filter(pk=share.game_id).select_related("steamstats")
+            service_index = shelf_index(share.owner_id)
         if share.scope == "calendar":
             games = games.filter(models_calendar_filter()).distinct()
         games = list(games.prefetch_related("periods"))
         windows = planner.calendar_ranges(games) if share.scope == "calendar" else {}
         return {"mode":share.scope, "username":share.owner.username,
-                "games":[game_data(g, share.scope,windows.get(g.pk)) for g in games]}
+                "games":[game_data(g, share.scope, windows.get(g.pk), service_index) for g in games]}
     if not request.user.is_authenticated:
         return {"mode":"guest"}
     games = list(Game.objects.filter(owner=request.user).select_related("steamstats").prefetch_related("periods"))
@@ -186,12 +192,7 @@ def state(request, token=None):
     preferences = PlatformPreferences.objects.filter(owner=request.user).first()
     platforms = preferences.platforms if preferences else sorted({game.platform for game in games})
     index = shelf_index(request.user)
-    cards = []
-    for game in games:
-        card = game_data(game, window=windows.get(game.pk))
-        sources = index.get((shelf_family(game.platform), editions.norm(game.title)), {})
-        card["services"] = {name:stats for name,stats in sources.items() if stats}
-        cards.append(card)
+    cards = [game_data(game, window=windows.get(game.pk), service_index=index) for game in games]
     return {"mode":"owner", "platforms": platforms, "username":request.user.username, "email":getattr(getattr(request.user,"verifiedaddress",None),"address",""), "games":cards, "shares":list(shares)}
 
 
