@@ -6,7 +6,7 @@ from smtplib import SMTPException
 from email.utils import make_msgid, parseaddr
 
 from django.conf import settings
-from django.contrib.auth import authenticate, login
+from django.contrib.auth import authenticate, login, update_session_auth_hash
 from django.contrib.auth.models import User
 from django.contrib.auth.tokens import default_token_generator
 from django.core.exceptions import ValidationError
@@ -20,7 +20,7 @@ from django.utils.crypto import constant_time_compare, salted_hmac
 from django.utils.encoding import force_bytes
 from django.utils.http import urlsafe_base64_decode, urlsafe_base64_encode
 
-from .models import EmailChallenge, Recovery, VerifiedAddress
+from .models import EmailChallenge, PreviousNickname, Recovery, VerifiedAddress
 from .views import string, throttle
 
 
@@ -51,21 +51,57 @@ def password_from(fields):
     return password
 
 
-def nickname(fields, address):
-    supplied = string(fields, "nickname", 48).lower()
+def name_taken(name, owner_id=None):
+    return (name in {"api", "static"} or
+            User.objects.filter(username=name).exclude(pk=owner_id).exists() or
+            PreviousNickname.objects.filter(pk=name).exclude(owner_id=owner_id).exists())
+
+
+def nickname(fields, address, owner_id=None):
+    supplied = User.normalize_username(string(fields, "nickname", 48, owner_id is not None)).lower()
     if supplied:
         if not re.fullmatch(r"[\w.-]{3,48}", supplied):
             raise ValidationError("В нике допустимы 3–48 букв, цифр, точек, дефисов или подчёркиваний.")
-        if User.objects.filter(username=supplied).exists():
+        if name_taken(supplied, owner_id):
             raise ValidationError("Этот ник уже занят. Выбери другой.")
         return supplied
-    base = re.sub(r"[^\w.-]", "", address.split("@", 1)[0])[:40]
+    base = re.sub(r"[^\w.-]", "", User.normalize_username(address.split("@", 1)[0]).lower())[:40]
     if len(base) < 3:
         base = "player-" + base
     candidate = base
-    while User.objects.filter(username=candidate).exists():
+    while name_taken(candidate):
         candidate = base + "-" + secrets.token_hex(3)
     return candidate
+
+
+def update_profile(request, action):
+    if not request.user.is_authenticated:
+        raise Http404
+    throttle(request, "profile-change", 10, 600, identity=str(request.user.pk))
+    fields = request.fields
+    current = string(fields, "current", 256, True, strip=False)
+    with transaction.atomic():
+        user = User.objects.select_for_update().get(pk=request.user.pk, is_active=True)
+        if not user.check_password(current):
+            raise ValidationError("Проверь текущий пароль.")
+        if action == "nickname":
+            name = nickname(fields, user.email, user.pk)
+            if name != user.username:
+                PreviousNickname.objects.get_or_create(nickname=user.username, defaults={"owner":user})
+                user.username = name
+                user.save(update_fields=["username"])
+        else:
+            password = password_from(fields)
+            if password != string(fields, "repeat", 256, True, strip=False):
+                raise ValidationError("Новые пароли не совпадают.")
+            if password == current:
+                raise ValidationError("Выбери другой пароль.")
+            user.set_password(password)
+            user.save(update_fields=["password"])
+            EmailChallenge.objects.filter(owner=user).delete()
+    if action == "password":
+        update_session_auth_hash(request, user)
+    return {}
 
 
 def send_code(request, bind):
@@ -179,6 +215,8 @@ def finish_reset(request):
 
 
 def email_account(request, action):
+    if action in {"password", "nickname"}:
+        return update_profile(request, action)
     if action not in {"login","register","verify","forgot","reset","bind","bind-verify"}:
         raise Http404
     throttle(request, "auth-"+action, 10 if action in ("register","forgot","bind") else 30, 600)

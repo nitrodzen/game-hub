@@ -41,11 +41,94 @@ function open(title,html){
   inside.querySelector(".close").setAttribute("aria-label","Закрыть");
   modal.setAttribute("aria-label",title);if(!modal.open)modal.showModal();
 }
+const profileIcons={
+  settings:'<circle cx="12" cy="8" r="4"/><path d="M4 21v-2a8 6 0 0 1 16 0v2"/>',
+  connections:'<path d="M7 7h10c3 0 4 6 5 11 0 3-2 3-4 1l-3-3H9l-3 3c-2 2-4 2-4-1C3 13 4 7 7 7Zm-1 5h4m-2-2v4m7-3h.1m2.9 2h.1"/>',
+  library:'<path d="M4 4v16m5-16v16m5-15 6 14"/>',
+  calendar:'<rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 3v4m10-4v4M3 11h18"/>',
+  logout:'<path d="M10 4H4v16h6m-1-8h12m-4-4 4 4-4 4"/>'
+};
+const profileIcon=key=>`<svg aria-hidden="true" viewBox="0 0 24 24">${profileIcons[key]}</svg>`;
+function accountMenu(){
+  const entry=(key,label,action=key,arg="")=>`<button type="button" data-action="${action}" data-arg="${arg}">${profileIcon(key)}${label}</button>`;
+  return `<button id="profileToggle" type="button" aria-label="Меню профиля · ${esc(state.username)}" aria-expanded="false" aria-controls="profileMenu"><i aria-hidden="true">${esc([...state.username][0].toUpperCase())}</i><b>${esc(state.username)}</b></button>
+  <div id="profileMenu" hidden><div class="profile-list">
+    ${entry("settings","Мой профиль")}${entry("connections","Игровые аккаунты")}
+    <small>Поделиться</small>
+    ${entry("library","Полкой","share","library")}${entry("calendar","Календарём","share","calendar")}
+    ${entry("logout","Выйти")}
+  </div></div>`;
+}
+function setupAccountMenu(){
+  const host=$("#account"), toggle=$("#profileToggle"), menu=$("#profileMenu");
+  let pinned=false, delay;
+  function show(on){
+    clearTimeout(delay);
+    menu.hidden=!on;
+    toggle.setAttribute("aria-expanded",String(on));
+    if(!on)pinned=false;
+  }
+  host.onpointerenter=e=>{if(e.pointerType==="mouse"&&!modal.open)show(true);};
+  host.onpointerleave=()=>{if(!pinned&&!menu.contains(document.activeElement))delay=setTimeout(()=>show(false),200);};
+  toggle.onclick=()=>{pinned=!pinned;show(pinned);};
+  menu.onclick=e=>{if(e.target.closest("button")){toggle.focus();show(false);}};
+
+  host.onkeydown=e=>{
+    if(!["ArrowDown","ArrowUp"].includes(e.key))return;
+    e.preventDefault();show(true);
+    const items=[...menu.querySelectorAll("button")], i=items.indexOf(e.target), down=e.key==="ArrowDown";
+    items[i<0?(down?0:items.length-1):(i+(down?1:-1)+items.length)%items.length].focus();
+  };
+  host.hideProfile=()=>show(false);
+}
+for(const event of ["pointerdown","focusin"])document.addEventListener(event,e=>{if(!e.target.closest("#account"))$("#account").hideProfile?.();});
+document.addEventListener("keydown",e=>{
+  if(e.key==="Escape"&&$("#profileMenu")?.hidden===false){
+    if($("#account").contains(document.activeElement))$("#profileToggle").focus();
+    $("#account").hideProfile();
+  }
+});
+const pageNames={library:"Полка",calendar:"Календарь"};
+function profileLinks(name,manage=false){
+  return Object.entries(pageNames).map(([scope,label])=>{
+    const share=state.shares.find(s=>s.scope===scope);
+    const status=share?.named?"По нику":share?"Секретная ссылка":"Доступ закрыт";
+    const content=`${profileIcon(scope)}<div><strong>${label}</strong>${manage?`<small>${status}</small>`:""}<div class="profile-url">${esc(location.host+"/"+name+"/"+scope)}</div></div>`;
+    return manage?`<button class="profile-page" data-action="share" data-arg="${scope}">${content}<b aria-hidden="true">›</b></button>`:`<div class="profile-page">${content}</div>`;
+  }).join("");
+}
+function profileSettings(){
+  open("Мой профиль",`<div class="stack">
+    <div class="profile-field"><div><small>Ник для входа и ссылок</small><strong>${esc(state.username)}</strong></div>${btn("Изменить","profileEdit","nickname")}</div>
+    <div class="profile-field"><div><small>Почта для восстановления</small>${esc(state.email||"Не привязана")}</div>${state.email?"":btn("Привязать","mailSettings")}</div>
+    ${btn("Сменить пароль","profileEdit","password")}
+    <section class="profile-pages"><h3>Личные ссылки</h3>${profileLinks(state.username,true)}</section>
+  </div>`);
+}
+function profileEdit(kind){
+  const rename=kind==="nickname";
+  const current='<label>Текущий пароль<input name="current" type="password" autocomplete="current-password" maxlength="256" required></label>';
+  const controls=rename?`<label>Новый ник<input name="nickname" value="${esc(state.username)}" minlength="3" maxlength="48" autocomplete="nickname" required></label>
+    <div id="profilePreview">${profileLinks(state.username)}</div>
+    <p class="muted">Прежние адреса по нику перестанут работать. Доступ и секретные ссылки сохранятся. Старый ник можно вернуть.</p>${current}`:
+    `${current}<label>Новый пароль<input name="password" type="password" autocomplete="new-password" minlength="10" maxlength="256" placeholder="От 10 символов" required></label>
+    <label>Повтори новый пароль<input name="repeat" type="password" autocomplete="new-password" maxlength="256" required></label>
+    <p class="muted">На других устройствах потребуется войти заново.</p>`;
+  open(rename?"Изменить ник":"Сменить пароль",`<form id="profileEdit" data-kind="${kind}" class="stack">${controls}
+    <p class="error" role="alert"></p><div class="actions"><button class="primary">Сохранить</button>${btn("Назад","settings")}</div></form>`);
+  if(rename)$("#profileEdit [name=nickname]").oninput=e=>{
+    $("#profilePreview").innerHTML=profileLinks(e.target.value.trim().normalize("NFKC").toLowerCase()||"…");
+  };
+}
 function render(){
+  const account=$("#account");
+  account.hideProfile?.();
+  account.hideProfile=account.onpointerenter=account.onpointerleave=account.onkeydown=null;
   document.title=(state.mode==="guest"?"Игровая полка":(view==="calendar"?"Календарь":"Полка")+" · "+state.username)+" | Game Hub";
   app.setAttribute("aria-busy","false");
   $("#nav").innerHTML=owner()?btn("Полка","view","library",view==="library"?"active":"quiet")+btn("Календарь","view","calendar",view==="calendar"?"active":"quiet"):"";
-  $("#account").innerHTML=owner()?`${btn(state.email?state.username:"Привязать почту","mailSettings","","quiet")}${btn("Выйти","logout","","link")}`:token?'<a class="button" href="/">Мой Game Hub</a>':"";
+  $("#account").innerHTML=owner()?accountMenu():token?'<a class="button" href="/">Мой Game Hub</a>':"";
+  if(owner())setupAccountMenu();
   if(state.mode==="guest" || (resetParts && !token)){auth();return;}
   if(view==="calendar"){calendar();return;}
   library();
@@ -179,7 +262,7 @@ function chip(label,action,value,selected){
 function library(){
   const solo=state.mode==="card",title=owner()?"Моя полка":solo?"Карточка игры":"Полка · "+state.username;
   const platforms=owner()?state.platforms:uniq(state.games.map(g=>g.platform));
-  app.innerHTML=`<div class="heading"><div><h1>${esc(title)}</h1><p class="sub">${solo?esc(state.username):"Игр в коллекции · "+state.games.length}</p></div>${owner()?`<div class="actions">${btn("Аккаунты","connections")}${btn("Поделиться","share","library")}${btn("＋ Добавить игру","add","","primary")}</div>`:""}</div>
+  app.innerHTML=`<div class="heading"><div><h1>${esc(title)}</h1><p class="sub">${solo?esc(state.username):"Игр в коллекции · "+state.games.length}</p></div>${owner()?`<div class="actions">${btn("＋ Добавить игру","add","","primary")}</div>`:""}</div>
   ${solo?"":`<div class="platformbar" aria-label="Фильтр по платформе">${chip("Все","filterPlatform","",!platform)}${platforms.map(p=>chip(p,"filterPlatform",p,p===platform)).join("")}${owner()?btn("Мои платформы","platformSettings","","link"):""}</div>
   <div class="tools"><input type="search" id="search" aria-label="Поиск по полке" placeholder="Найти игру…" value="${esc(query)}"><select id="queue" aria-label="Очередь"><option value="">Вся очередь</option>${queues.map(q=>opt(q,queue)).join("")}</select></div>`}<div id="list"></div>`;
   renderList();
@@ -320,7 +403,7 @@ async function searchCatalog(){
 async function sharing(arg){
   const [scope,id]=arg.split(":"), game_id=Number(id)||null;
   const item=state.shares.find(s=>s.scope===scope && s.game_id===game_id);
-  const scopeName={card:"Карточка",library:"Полка",calendar:"Календарь"}[scope];
+  const scopeName={card:"Карточка",...pageNames}[scope];
   const info={card:"Друг увидит прогресс игры, срок прохождения, а также часы и достижения из подключённых аккаунтов, если они доступны.",library:"Друг увидит игры, очередь, платформы, релизы, прогресс и сроки всей коллекции.",calendar:"Друг увидит запланированные игры и сроки прохождения по дням."}[scope];
   const isCalendar=scope==="calendar", canName=isCalendar||scope==="library", named=canName&&item?.named;
   const path="/"+encodeURIComponent(state.username)+"/"+scope;
@@ -368,7 +451,7 @@ function calendar(){
     cells+=`<button class="day${key===today?" today":""}" aria-label="${esc(fmt(key))}, игр: ${games.length}, сроков: ${deadlines.length}" data-action="day" data-arg="${key}"><span class="num">${n}${deadlines.length?' <b class="due" title="Срок прохождения">⚑</b>':""}</span>${tiles.length?`<span class="deck">${artwork}</span>`:""}${tiles.length>3?`<span class="more">+${tiles.length-3}</span>`:""}</button>`;
   }
   cells+='<div class="pad"></div>'.repeat(weeks*7-leading-length);
-  app.innerHTML=`<div class="calendar-head"><div><span class="calendar-label">Календарь · ${esc(state.username)}</span><h1>${esc(monthTitle())}</h1></div><div class="actions">${btn("‹","month","-1")}${btn("Сегодня","month","0")}${btn("›","month","1")}${owner()?btn("Поделиться","share","calendar"):""}</div></div>${calendarFilters()}<div class="week">${["Пн","Вт","Ср","Чт","Пт","Сб","Вс"].map(x=>`<div>${x}</div>`).join("")}</div><div class="month weeks-${weeks}">${cells}</div>`;
+  app.innerHTML=`<div class="calendar-head"><div><span class="calendar-label">Календарь · ${esc(state.username)}</span><h1>${esc(monthTitle())}</h1></div><div class="actions">${btn("‹","month","-1")}${btn("Сегодня","month","0")}${btn("›","month","1")}</div></div>${calendarFilters()}<div class="week">${["Пн","Вт","Ср","Чт","Пт","Сб","Вс"].map(x=>`<div>${x}</div>`).join("")}</div><div class="month weeks-${weeks}">${cells}</div>`;
   const choices=$(".calendar-choices");
   choices.scrollLeft=scroll;
   choices.onwheel=e=>{
@@ -438,6 +521,12 @@ document.addEventListener("submit",async e=>{
       pendingEmail="";authMode="login";await refresh();
       if(data.recovery)open("Сохрани резервный код",`<div class="stack"><p>Он понадобится для восстановления без почты. Сохрани его отдельно от пароля.</p><code class="recovery">${esc(data.recovery)}</code>${btn("Сохранил","close","","primary")}</div>`);
     }
+    if(form.id==="profileEdit"){
+      const kind=form.dataset.kind;
+      await api("account/"+kind,fields);
+      form.reset();await refresh();profileSettings();
+      notice(kind==="nickname"?"Ник сохранён":"Пароль изменён");
+    }
     if(form.id==="bindmail"){
       const confirm=form.dataset.confirm==="true"; await api("account/"+(confirm?"bind-verify":"bind"),fields);
       if(confirm){modal.close();pendingEmail="";await refresh();notice("Почта подтверждена");}
@@ -496,6 +585,8 @@ document.addEventListener("click",async e=>{
     case "steamSelect":{target.disabled=true;try{const data=await api("steam/select",{app_id:Number(arg)});await refresh();await steamRows();notice(data.warning||"Данные Steam сохранены");}finally{target.disabled=false;}break;}
     case "steamConfirmUnlink":open("Отключить Steam?",`<div class="stack"><p>Синхронизация остановится. Игры останутся на полке, импортированные часы и достижения будут удалены.</p><div class="actions">${btn("Оставить","steam")}${btn("Отключить Steam","steamUnlink","","danger")}</div></div>`);break;
     case "steamUnlink":await api("steam/unlink",{});modal.close();await refresh();notice("Steam отключён");break;
+    case "settings":profileSettings();break;
+    case "profileEdit":profileEdit(arg);break;
     case "mailSettings":mailSettings();break;
     case "resend":await api("account/register",{email:pendingEmail});notice("Проверь почту");break;
     case "logout":calendarSelection.clear();await api("account/logout",{});query=platform=queue="";view="library";authMode="login";await refresh();break;

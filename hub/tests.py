@@ -160,6 +160,43 @@ class ShelfTests(TestCase):
         self.assertEqual(guest.get(paths[0]).status_code,404)
         self.assertEqual(guest.head(f"/s/{token}/").status_code,404)
 
+    def test_password_change_keeps_this_session_and_expires_other_sessions(self):
+        second=Client()
+        second.force_login(self.owner)
+        fields={"current":"ten-characters","password":"new-passphrase","repeat":"new-passphrase"}
+        self.assertEqual(self.post("account/password",fields,Client()).status_code,404)
+        for invalid in [{"current":"wrong"},{"repeat":"wrong"},{"password":"short","repeat":"short"}]:
+            self.assertEqual(self.post("account/password",{**fields,**invalid}).status_code,400)
+        self.owner.refresh_from_db()
+        reset=default_token_generator.make_token(self.owner)
+        self.assertEqual(self.post("account/password",fields).status_code,200)
+        self.owner.refresh_from_db()
+        self.assertFalse(default_token_generator.check_token(self.owner,reset))
+        self.assertTrue(self.owner.check_password(fields["password"]))
+        self.assertFalse(self.owner.check_password(fields["current"]))
+        self.assertEqual(self.client.get("/api/state/").json()["mode"],"owner")
+        self.assertEqual(second.get("/api/state/").json()["mode"],"guest")
+
+    def test_rename_and_old_address_reservation(self):
+        from .accounts import nickname
+        from django.core.exceptions import ValidationError
+        guest=Client()
+        token=self.post("sharing",{"scope":"library","enabled":True,"named":True}).json()["token"]
+        args={"nickname":"Next.Player","current":"ten-characters"}
+        for invalid in [{"nickname":"visitor"},{"nickname":"x/y"},{"nickname":""},{"current":"wrong"}]:
+            self.assertEqual(self.post("account/nickname",{**args,**invalid}).status_code,400)
+        self.assertEqual(self.post("account/nickname",args).status_code,200)
+        self.assertEqual(guest.get("/player/library").status_code,404)
+        self.assertEqual(guest.get("/next.player/library").status_code,200)
+        self.assertEqual(guest.get("/next.player/calendar").status_code,404)
+        self.assertEqual(guest.get(f"/api/shared/{token}/").json()["username"],"next.player")
+        self.assertEqual(self.client.get("/api/state/").json()["username"],"next.player")
+        with self.assertRaises(ValidationError):
+            nickname({"nickname":"PLAYER"},"")
+        self.assertNotEqual(nickname({},"player@example.com"),"player")
+        self.assertEqual(self.post("account/nickname",{**args,"nickname":"player"}).status_code,200)
+        self.assertEqual(guest.get("/player/library").status_code,200)
+
     def test_library_name_is_separate(self):
         self.post("sharing",{"scope":"calendar","enabled":True,"named":True})
         config={"scope":"library","enabled":True}

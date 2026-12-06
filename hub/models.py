@@ -29,6 +29,11 @@ class PlayPeriod(models.Model):
     start = models.DateField()
     end = models.DateField()
 
+class PreviousNickname(models.Model):
+    nickname = models.CharField(max_length=150, primary_key=True)
+    owner = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+
+
 class Share(models.Model):
     named = models.BooleanField(default=False, db_default=False)
     owner = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
