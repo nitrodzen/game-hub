@@ -160,6 +160,20 @@ class ShelfTests(TestCase):
         self.assertEqual(guest.get(paths[0]).status_code,404)
         self.assertEqual(guest.head(f"/s/{token}/").status_code,404)
 
+    def test_library_name_is_separate(self):
+        self.post("sharing",{"scope":"calendar","enabled":True,"named":True})
+        config={"scope":"library","enabled":True}
+        token=self.post("sharing",config).json()["token"]
+        guest=Client()
+        self.assertEqual(guest.get("/player/library").status_code,404)
+        self.post("sharing",{**config,"named":True})
+        self.assertNotContains(guest.get("/player/library"),token)
+        self.assertEqual(guest.get("/api/library/player/").json()["mode"],"library")
+        self.post("sharing",{**config,"named":False})
+        self.assertEqual(guest.get("/api/library/player/").status_code,404)
+        self.assertEqual(guest.head(f"/s/{token}/").status_code,200)
+        self.assertEqual(guest.get("/player/calendar").status_code,200)
+
     def test_catalog_and_private_collection(self):
         with patch("hub.editions.catalog_cards",return_value=[]), patch("hub.catalog.lookup",return_value=[{"title":"Example","platform":"PS5","release":"2027"}]):
             self.assertEqual(self.client.get("/api/catalog/?q=test").json()["results"][0]["release"],"2027")

@@ -32,8 +32,8 @@ PLATFORM_CODES = {"pc": "ПК", "vr": "ПК / VR", "ps5-pro": "PS5 Pro",
                   "ps5": "PS5", "xbox": "Xbox", "series-x": "Xbox Series X", "series-s": "Xbox Series S"}
 
 
-def public_calendar(username):
-    return get_object_or_404(Share.objects.select_related("owner"), scope="calendar",
+def named_share(username, scope):
+    return get_object_or_404(Share.objects.select_related("owner"), scope=scope,
                              named=True, owner__username=username, game__isnull=True)
 
 
@@ -151,7 +151,7 @@ def preview_revision(data):
 
 @require_safe
 def preview(request,token=None,username=None):
-    share=public_calendar(username) if username else get_object_or_404(Share.objects.select_related("owner"),token=token,scope="calendar")
+    share=named_share(username, "calendar") if username else get_object_or_404(Share.objects.select_related("owner"),token=token,scope="calendar")
     data=snapshot(share,month_start(request.GET.get("month")),request.GET.getlist("p"))
     key="social-preview-chain-v1:"+preview_revision(data)
     content=cache.get(key)

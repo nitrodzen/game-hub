@@ -146,13 +146,13 @@ def game_data(game, scope="owner", window=None, service_index=None):
 @never_cache
 @ensure_csrf_cookie
 @require_safe
-def shell(request, token=None, username=None):
+def shell(request, token=None, username=None, scope="calendar"):
     from .previews import PLATFORM_CODES
     context = {"platform_codes": PLATFORM_CODES}
     revision = None
     if token or username:
-        from .previews import public_calendar
-        share = public_calendar(username) if username else get_object_or_404(Share.objects.select_related("owner"), token=token)
+        from .previews import named_share
+        share = named_share(username, scope) if username else get_object_or_404(Share.objects.select_related("owner"), token=token)
         if share.scope == "calendar":
             from .previews import caption, month_start, snapshot, preview_revision
             month = month_start(request.GET.get("month"))
@@ -176,10 +176,10 @@ def shell(request, token=None, username=None):
 
 
 @api(["GET"], public=True)
-def state(request, token=None, username=None):
+def state(request, token=None, username=None, scope="calendar"):
     if token or username:
-        from .previews import public_calendar
-        share = public_calendar(username) if username else get_object_or_404(Share.objects.select_related("owner"), token=token)
+        from .previews import named_share
+        share = named_share(username, scope) if username else get_object_or_404(Share.objects.select_related("owner"), token=token)
         games = Game.objects.filter(owner=share.owner)
         service_index = None
         if share.scope == "card":
@@ -367,7 +367,7 @@ def sharing(request):
             shares.delete()
             return {}
         share = shares.first() or Share.objects.create(owner=request.user, scope=scope, game=game, token=secrets.token_urlsafe(32))
-        if scope == "calendar" and "named" in request.fields:
+        if scope in ("calendar", "library") and "named" in request.fields:
             if type(request.fields["named"]) is not bool:
                 raise ValidationError("Проверь параметры ссылки.")
             share.named = request.fields["named"]

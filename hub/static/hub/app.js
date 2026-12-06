@@ -5,8 +5,8 @@ const app = $("#app"), modal = $("#modal"), inside = $("#inside");
 const esc = value => String(value ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const labels = ["Не начата","Играю","Сюжет пройден","🏆 Закрыта на 100%"];
 const queues = ["В очереди","Следующая","Приоритет","Отложена","Кандидат"];
-const namedCalendar = location.pathname.match(/^\/([^/]+)\/calendar\/?$/)?.[1];
-const token = namedCalendar || location.pathname.match(/^\/s\/([\w-]+)\/$/)?.[1];
+const namedPage = location.pathname.match(/^\/([^/]+)\/(calendar|library)\/?$/);
+const token = namedPage?.[1] || location.pathname.match(/^\/s\/([\w-]+)\/$/)?.[1];
 const platformCodes=new Map(Object.entries(JSON.parse($("#platform-codes")?.textContent||"{}")));
 const platformKeys=new Map([...platformCodes].map(([code,label])=>[label,code]));
 const calendarSelection = new Set(token ? new URLSearchParams(location.search).getAll("p").map(p=>platformCodes.get(p)||p.replace(/^~/,"")).filter(Boolean) : []);
@@ -35,7 +35,7 @@ async function api(path, body, queryParams){
   if(!res.ok) throw Error(data.error||`Запрос не выполнен (${res.status}). Обнови страницу и попробуй снова.`);
   return data;
 }
-async function refresh(){state=await api(namedCalendar?"calendar/"+namedCalendar:token?"shared/"+token:"state");if(token)view=state.mode==="calendar"?"calendar":"library";render();}
+async function refresh(){state=await api(namedPage?namedPage[2]+"/"+namedPage[1]:token?"shared/"+token:"state");if(token)view=state.mode==="calendar"?"calendar":"library";render();}
 function open(title,html){
   inside.innerHTML=`<div class="dialoghead"><h2>${esc(title)}</h2>${btn("✕","close","","quiet close")}</div>${html}`;
   inside.querySelector(".close").setAttribute("aria-label","Закрыть");
@@ -322,9 +322,9 @@ async function sharing(arg){
   const item=state.shares.find(s=>s.scope===scope && s.game_id===game_id);
   const scopeName={card:"Карточка",library:"Полка",calendar:"Календарь"}[scope];
   const info={card:"Друг увидит прогресс игры, срок прохождения, а также часы и достижения из подключённых аккаунтов, если они доступны.",library:"Друг увидит игры, очередь, платформы, релизы, прогресс и сроки всей коллекции.",calendar:"Друг увидит запланированные игры и сроки прохождения по дням."}[scope];
-  const isCalendar=scope==="calendar", named=isCalendar&&item?.named;
-  const path="/"+encodeURIComponent(state.username)+"/calendar";
-  const options=isCalendar?`<p class="muted">По адресу ${esc(path)} любой, кто знает ник, сможет открыть весь календарь. Фильтр можно переключить.</p>${btn(named?"Скрыть адрес по нику":"Включить адрес по нику","namedShare",named?"off":"on",named?"quiet":"primary")}`:"";
+  const isCalendar=scope==="calendar", canName=isCalendar||scope==="library", named=canName&&item?.named;
+  const path="/"+encodeURIComponent(state.username)+"/"+scope;
+  const options=canName?`<p class="muted">По адресу ${esc(path)} любой, кто знает ник, сможет открыть ${isCalendar?"весь календарь. Фильтр можно переключить.":"всю полку."}</p>${btn(named?"Скрыть адрес по нику":"Включить адрес по нику","namedShare",scope+":"+(named?"off":"on"),named?"quiet":"primary")}`:"";
   const base=item?location.origin+(named?path:"/s/"+item.token+"/"):"";
   let monthQuery=isCalendar?calendarQuery(true):"";
   if(item&&scope==="calendar"){
@@ -333,8 +333,8 @@ async function sharing(arg){
     const version=response.headers.get("X-Calendar-Version");
     if(version)monthQuery+="&v="+encodeURIComponent(version);
   }
-  const url=base+(named?calendarQuery():monthQuery);
-  open("Поделиться · "+scopeName,`<div class="stack"><p>${info}</p><p class="muted">Просмотр по ссылке без регистрации. Личные заметки скрыты.</p>${options}${item?`${scope==="calendar"?`<img class="share-preview" alt="Превью календаря для мессенджеров" src="${esc(base+(named?"/":"")+"preview.png"+monthQuery)}">`:""}<label>Ссылка для просмотра<input readonly id="shareurl" value="${esc(url)}"></label><div class="actions">${btn("Скопировать","copy","","primary")}<a class="button" rel="noreferrer" target="_blank" href="${esc(url)}">Посмотреть</a>${btn(isCalendar?"Закрыть доступ":"Отключить","disable",arg,"link danger")}</div>`:btn(isCalendar?"Создать секретную ссылку":"Включить ссылку","enable",arg,isCalendar?"quiet":"primary")}</div>`);
+  const url=base+(named&&isCalendar?calendarQuery():monthQuery);
+  open("Поделиться · "+scopeName,`<div class="stack"><p>${info}</p><p class="muted">Просмотр по ссылке без регистрации. Личные заметки скрыты.</p>${options}${item?`${scope==="calendar"?`<img class="share-preview" alt="Превью календаря для мессенджеров" src="${esc(base+(named?"/":"")+"preview.png"+monthQuery)}">`:""}<label>Ссылка для просмотра<input readonly id="shareurl" value="${esc(url)}"></label><div class="actions">${btn("Скопировать","copy","","primary")}<a class="button" rel="noreferrer" target="_blank" href="${esc(url)}">Посмотреть</a>${btn(canName?"Закрыть доступ":"Отключить","disable",arg,"link danger")}</div>`:btn(canName?"Создать секретную ссылку":"Включить ссылку","enable",arg,canName?"quiet":"primary")}</div>`);
 }
 function dayGamesFor(g,key){return (g.automatic && g.automatic[0]<=key && (!g.automatic[1]||key<=g.automatic[1])) || g.periods?.some(([a,b])=>a<=key&&b>=key);}
 function calendarQuery(pinMonth=false){
@@ -527,8 +527,9 @@ document.addEventListener("click",async e=>{
     case "edition":{const f=target.form;f.platformEdited=true;$("#customPlatform").value="";setEdition(f,arg);break;}
     case "period":addPeriod();break;
     case "dropPeriod":target.closest(".period").remove();break;
-    case "namedShare":
-      await api("sharing",{scope:"calendar",enabled:true,named:arg==="on"});await refresh();await sharing("calendar");break;
+    case "namedShare":{
+      const [scope,choice]=arg.split(":");
+      await api("sharing",{scope,enabled:true,named:choice==="on"});await refresh();await sharing(scope);break;}
     case "share":await sharing(arg);break;
     case "enable":case "disable":{
       const [scope,id]=arg.split(":");await api("sharing",{scope,game_id:Number(id)||null,enabled:action==="enable"});await refresh();await sharing(arg);break;}
