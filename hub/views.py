@@ -146,23 +146,29 @@ def game_data(game, scope="owner", window=None, service_index=None):
 @never_cache
 @ensure_csrf_cookie
 @require_safe
-def shell(request, token=None):
-    context = {}
+def shell(request, token=None, username=None):
+    from .previews import PLATFORM_CODES
+    context = {"platform_codes": PLATFORM_CODES}
     revision = None
-    if token:
-        share = get_object_or_404(Share.objects.select_related("owner"), token=token)
+    if token or username:
+        from .previews import public_calendar
+        share = public_calendar(username) if username else get_object_or_404(Share.objects.select_related("owner"), token=token)
         if share.scope == "calendar":
             from .previews import caption, month_start, snapshot, preview_revision
             month = month_start(request.GET.get("month"))
-            data = snapshot(share,month)
+            from urllib.parse import quote, urlencode
+            platforms = request.GET.getlist("p")
+            data = snapshot(share,month,platforms)
             _, description = caption(data)
             revision = preview_revision(data)
             origin = settings.GAMEHUB_ORIGIN
             query = "?month=" + month.strftime("%Y-%m") + "&v=" + revision
-            path = "/s/" + token + "/"
+            if platforms:
+                query += "&" + urlencode({"p": platforms}, doseq=True)
+            path = "/" + quote(username, safe="") + "/calendar" if username else "/s/" + token + "/"
             context["social"] = {"title":"Игровой календарь · " + share.owner.username,
                                  "description":description, "url":origin+path+query,
-                                 "image":origin+path+"preview.png"+query}
+                                 "image":origin+path.rstrip("/")+"/preview.png"+query}
     response = render(request, "hub/index.html", context)
     if revision:
         response["X-Calendar-Version"] = revision
@@ -170,9 +176,10 @@ def shell(request, token=None):
 
 
 @api(["GET"], public=True)
-def state(request, token=None):
-    if token:
-        share = get_object_or_404(Share.objects.select_related("owner"), token=token)
+def state(request, token=None, username=None):
+    if token or username:
+        from .previews import public_calendar
+        share = public_calendar(username) if username else get_object_or_404(Share.objects.select_related("owner"), token=token)
         games = Game.objects.filter(owner=share.owner)
         service_index = None
         if share.scope == "card":
@@ -188,7 +195,7 @@ def state(request, token=None):
         return {"mode":"guest"}
     games = list(Game.objects.filter(owner=request.user).select_related("steamstats").prefetch_related("periods"))
     windows = planner.calendar_ranges(games)
-    shares = Share.objects.filter(owner=request.user).values("scope","game_id","token")
+    shares = Share.objects.filter(owner=request.user).values("scope","game_id","token","named")
     preferences = PlatformPreferences.objects.filter(owner=request.user).first()
     platforms = preferences.platforms if preferences else sorted({game.platform for game in games})
     index = shelf_index(request.user)
@@ -360,6 +367,11 @@ def sharing(request):
             shares.delete()
             return {}
         share = shares.first() or Share.objects.create(owner=request.user, scope=scope, game=game, token=secrets.token_urlsafe(32))
+        if scope == "calendar" and "named" in request.fields:
+            if type(request.fields["named"]) is not bool:
+                raise ValidationError("Проверь параметры ссылки.")
+            share.named = request.fields["named"]
+            share.save(update_fields=["named"])
     return {"token":share.token}
 
 

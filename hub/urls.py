@@ -4,6 +4,10 @@ from . import previews, steam, views, platform_views
 urlpatterns = [
     path("", views.shell), path("s/<slug:token>/", views.shell),
     path("s/<slug:token>/preview.png", previews.preview),
+    path("<str:username>/calendar", views.shell),
+    path("<str:username>/calendar/", views.shell),
+    path("<str:username>/calendar/preview.png", previews.preview),
+    path("api/calendar/<str:username>/", views.state),
     path("xbox/return/", platform_views.xbox_return),
     path("api/connections/", platform_views.accounts),
     path("api/psn/start/", platform_views.psn_start),

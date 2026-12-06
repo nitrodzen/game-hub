@@ -62,7 +62,7 @@ summary{cursor:pointer}.override{margin-top:8px}.override input,.release-field i
 .release{color:var(--muted);font-size:.75rem}.game h3{min-height:0}#list>.game{max-width:380px}
 body:has(.month){height:100vh;height:100dvh;min-height:0;display:flex;flex-direction:column}
 body:has(.month) header{flex:none}
-main:has(.month){width:min(97%,1800px);margin:0 auto;min-height:0;flex:1;display:grid;grid-template-rows:auto auto minmax(0,1fr);padding:10px 0 max(6px,env(safe-area-inset-bottom))}
+main:has(.month){width:min(97%,1800px);margin:0 auto;min-height:0;flex:1;display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:auto auto auto minmax(0,1fr);padding:10px 0 max(6px,env(safe-area-inset-bottom))}
 .calendar-head{display:flex;align-items:center;justify-content:space-between;gap:4px;padding:3px 4px 8px}
 .calendar-head h1{font-size:clamp(1.35rem,3.3vw,2.7rem);text-transform:capitalize}.calendar-label{color:var(--muted);font-size:.8rem}
 .month{min-height:0;border-radius:10px;overflow:hidden}.weeks-4{grid-template-rows:repeat(4,minmax(0,1fr))}.weeks-5{grid-template-rows:repeat(5,minmax(0,1fr))}.weeks-6{grid-template-rows:repeat(6,minmax(0,1fr))}
@@ -117,3 +117,16 @@ main:has(.month){width:min(97%,1800px);margin:0 auto;min-height:0;flex:1;display
 .game .actions .share-card {display:inline-grid;place-items:center;min-width:36px;min-height:36px;padding:7px}
 .share-card svg {width:19px;height:19px}
 @media (pointer:coarse){.game .actions .share-card {min-width:44px;min-height:44px}}
+
+.calendar-filters,.calendar-choices{display:flex;align-items:center;gap:6px;min-width:0}
+.calendar-filters{padding:0 4px 4px}
+.calendar-choices{overflow-x:auto;scrollbar-width:none;padding:3px;scroll-padding:4px}
+.calendar-choices::-webkit-scrollbar{display:none}
+.calendar-filters button{flex:none;white-space:nowrap}
+.calendar-filters .chip{padding:6px 12px}
+.calendar-filters .platform-label>span{max-width:14ch;overflow:hidden;text-overflow:ellipsis}
+@media(max-width:600px),(max-height:550px){
+  .calendar-filters{padding:0 1px;gap:3px}
+  .calendar-filters .chip{padding:4px 8px;font-size:.77rem}
+  .calendar-filters .platform-icon{width:15px;height:15px}
+}

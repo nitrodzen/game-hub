@@ -28,14 +28,26 @@ def month_start(value):
     return timezone.localdate().replace(day=1)
 
 
-def snapshot(share, month):
+PLATFORM_CODES = {"pc": "ПК", "vr": "ПК / VR", "ps5-pro": "PS5 Pro",
+                  "ps5": "PS5", "xbox": "Xbox", "series-x": "Xbox Series X", "series-s": "Xbox Series S"}
+
+
+def public_calendar(username):
+    return get_object_or_404(Share.objects.select_related("owner"), scope="calendar",
+                             named=True, owner__username=username, game__isnull=True)
+
+
+def snapshot(share, month, platforms=()):
     last = month.replace(day=calendar.monthrange(month.year,month.month)[1])
     games = list(Game.objects.filter(owner_id=share.owner_id).select_related("coverthumbnail")
                  .defer("coverthumbnail__image","note","catalog_info").prefetch_related("periods"))
     windows = calendar_ranges(games)
     titles, days, thumbnails, covers = [], {}, [], []
     deadlines = set()
+    selected = {PLATFORM_CODES.get(p, p.removeprefix("~")) for p in platforms} - {""}
     for game in games:
+        if selected and game.platform not in selected:
+            continue
         spans = [(p.start, p.end) for p in game.periods.all()]
         if game.pk in windows:
             start,end = windows[game.pk]
@@ -138,9 +150,9 @@ def preview_revision(data):
 
 
 @require_safe
-def preview(request,token):
-    share=get_object_or_404(Share.objects.select_related("owner"),token=token,scope="calendar")
-    data=snapshot(share,month_start(request.GET.get("month")))
+def preview(request,token=None,username=None):
+    share=public_calendar(username) if username else get_object_or_404(Share.objects.select_related("owner"),token=token,scope="calendar")
+    data=snapshot(share,month_start(request.GET.get("month")),request.GET.getlist("p"))
     key="social-preview-chain-v1:"+preview_revision(data)
     content=cache.get(key)
     if content is None:

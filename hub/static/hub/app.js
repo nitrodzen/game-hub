@@ -5,7 +5,11 @@ const app = $("#app"), modal = $("#modal"), inside = $("#inside");
 const esc = value => String(value ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const labels = ["Не начата","Играю","Сюжет пройден","🏆 Закрыта на 100%"];
 const queues = ["В очереди","Следующая","Приоритет","Отложена","Кандидат"];
-const token = location.pathname.match(/^\/s\/([\w-]+)\/$/)?.[1];
+const namedCalendar = location.pathname.match(/^\/([^/]+)\/calendar\/?$/)?.[1];
+const token = namedCalendar || location.pathname.match(/^\/s\/([\w-]+)\/$/)?.[1];
+const platformCodes=new Map(Object.entries(JSON.parse($("#platform-codes")?.textContent||"{}")));
+const platformKeys=new Map([...platformCodes].map(([code,label])=>[label,code]));
+const calendarSelection = new Set(token ? new URLSearchParams(location.search).getAll("p").map(p=>platformCodes.get(p)||p.replace(/^~/,"")).filter(Boolean) : []);
 let state, view="library", query="", platform="", queue="", authMode="login", month=new Date(), timer;
 let pendingEmail="", resetLifetime="";
 let resetParts=location.hash.match(/^#reset\/([A-Za-z0-9_-]+)\/([A-Za-z0-9-]+)$/);
@@ -31,7 +35,7 @@ async function api(path, body, queryParams){
   if(!res.ok) throw Error(data.error||`Запрос не выполнен (${res.status}). Обнови страницу и попробуй снова.`);
   return data;
 }
-async function refresh(){state=await api(token?"shared/"+token:"state");if(token)view=state.mode==="calendar"?"calendar":"library";render();}
+async function refresh(){state=await api(namedCalendar?"calendar/"+namedCalendar:token?"shared/"+token:"state");if(token)view=state.mode==="calendar"?"calendar":"library";render();}
 function open(title,html){
   inside.innerHTML=`<div class="dialoghead"><h2>${esc(title)}</h2>${btn("✕","close","","quiet close")}</div>${html}`;
   inside.querySelector(".close").setAttribute("aria-label","Закрыть");
@@ -170,7 +174,7 @@ function platformLabel(label,all=false){
   return `<span class="platform-label"><svg class="platform-icon icon-${icon}" aria-hidden="true" focusable="false"><use href="${document.body.dataset.platformIcons}#${icon}"></use></svg><span>${esc(label)}</span></span>`;
 }
 function chip(label,action,value,selected){
-  return `<button type="button" class="chip" data-action="${action}" data-arg="${esc(value)}" aria-pressed="${selected}">${platformLabel(label,action==="filterPlatform"&&value==="")}</button>`;
+  return `<button type="button" class="chip" data-action="${action}" data-arg="${esc(value)}" aria-pressed="${selected}">${platformLabel(label,["filterPlatform","calendarFilter"].includes(action)&&value==="")}</button>`;
 }
 function library(){
   const solo=state.mode==="card",title=owner()?"Моя полка":solo?"Карточка игры":"Полка · "+state.username;
@@ -318,43 +322,67 @@ async function sharing(arg){
   const item=state.shares.find(s=>s.scope===scope && s.game_id===game_id);
   const scopeName={card:"Карточка",library:"Полка",calendar:"Календарь"}[scope];
   const info={card:"Друг увидит прогресс игры, срок прохождения, а также часы и достижения из подключённых аккаунтов, если они доступны.",library:"Друг увидит игры, очередь, платформы, релизы, прогресс и сроки всей коллекции.",calendar:"Друг увидит запланированные игры и сроки прохождения по дням."}[scope];
-  let monthQuery=scope==="calendar"?"?month="+dayKey(new Date(month.getFullYear(),month.getMonth(),1)).slice(0,7):"";
-  const base=item?location.origin+"/s/"+item.token+"/":"";
+  const isCalendar=scope==="calendar", named=isCalendar&&item?.named;
+  const path="/"+encodeURIComponent(state.username)+"/calendar";
+  const options=isCalendar?`<p class="muted">По адресу ${esc(path)} любой, кто знает ник, сможет открыть весь календарь. Фильтр можно переключить.</p>${btn(named?"Скрыть адрес по нику":"Включить адрес по нику","namedShare",named?"off":"on",named?"quiet":"primary")}`:"";
+  const base=item?location.origin+(named?path:"/s/"+item.token+"/"):"";
+  let monthQuery=isCalendar?calendarQuery(true):"";
   if(item&&scope==="calendar"){
     const response=await fetch(base+monthQuery,{method:"HEAD",cache:"no-store"});
     if(!response.ok)throw Error("Не удалось загрузить превью календаря.");
     const version=response.headers.get("X-Calendar-Version");
     if(version)monthQuery+="&v="+encodeURIComponent(version);
   }
-  const url=base+monthQuery;
-  open("Поделиться · "+scopeName,`<div class="stack"><p>${info}</p><p class="muted">Просмотр по ссылке без регистрации. Личные заметки скрыты.</p>${item?`${scope==="calendar"?`<img class="share-preview" alt="Превью календаря для мессенджеров" src="${esc(base+"preview.png"+monthQuery)}">`:""}<label>Ссылка для просмотра<input readonly id="shareurl" value="${esc(url)}"></label><div class="actions">${btn("Скопировать","copy","","primary")}<a class="button" rel="noreferrer" target="_blank" href="${esc(url)}">Посмотреть</a>${btn("Отключить","disable",arg,"link danger")}</div>`:btn("Включить ссылку","enable",arg,"primary")}</div>`);
+  const url=base+(named?calendarQuery():monthQuery);
+  open("Поделиться · "+scopeName,`<div class="stack"><p>${info}</p><p class="muted">Просмотр по ссылке без регистрации. Личные заметки скрыты.</p>${options}${item?`${scope==="calendar"?`<img class="share-preview" alt="Превью календаря для мессенджеров" src="${esc(base+(named?"/":"")+"preview.png"+monthQuery)}">`:""}<label>Ссылка для просмотра<input readonly id="shareurl" value="${esc(url)}"></label><div class="actions">${btn("Скопировать","copy","","primary")}<a class="button" rel="noreferrer" target="_blank" href="${esc(url)}">Посмотреть</a>${btn(isCalendar?"Закрыть доступ":"Отключить","disable",arg,"link danger")}</div>`:btn(isCalendar?"Создать секретную ссылку":"Включить ссылку","enable",arg,isCalendar?"quiet":"primary")}</div>`);
 }
 function dayGamesFor(g,key){return (g.automatic && g.automatic[0]<=key && (!g.automatic[1]||key<=g.automatic[1])) || g.periods?.some(([a,b])=>a<=key&&b>=key);}
-function dayGames(key){return state.games.filter(g=>dayGamesFor(g,key));}
+function calendarQuery(pinMonth=false){
+  const params=new URLSearchParams(), key=dayKey(month).slice(0,7);
+  if(pinMonth || key!==dayKey(new Date()).slice(0,7))params.set("month",key);
+  for(const p of [...calendarSelection].sort())params.append("p",platformKeys.get(p)||(platformCodes.has(p)||p.startsWith("~")?"~"+p:p));
+  return params.toString()?"?"+params.toString():"";
+}
+function calendarGames(){
+  return calendarSelection.size?state.games.filter(g=>calendarSelection.has(g.platform)):state.games;
+}
+function calendarFilters(){
+  const choices=uniq([...(state.platforms||[]),...state.games.map(g=>g.platform)]);
+  const absent=[...calendarSelection].filter(p=>!choices.includes(p));
+  return `<div class="calendar-filters" role="group" aria-label="Платформы календаря">${chip("Все","calendarFilter","",!calendarSelection.size)}
+    <div class="calendar-choices">${choices.map(p=>chip(p,"calendarFilter",p,calendarSelection.has(p))).join("")}
+    ${absent.length?btn("Нет игр · сбросить","calendarFilter"):""}</div></div>`;
+}
 function calendar(){
   const y=month.getFullYear(),m=month.getMonth(), first=new Date(y,m,1), length=new Date(y,m+1,0).getDate(), today=dayKey(new Date());
+  const visible=calendarGames(), scroll=$(".calendar-choices")?.scrollLeft||0;
   const leading=(first.getDay()+6)%7, weeks=Math.ceil((leading+length)/7);
   let cells='<div class="pad"></div>'.repeat(leading);
   for(let n=1;n<=length;n++){
-    const key=dayKey(new Date(y,m,n)), games=dayGames(key), deadlines=state.games.filter(g=>g.deadline===key);
+    const key=dayKey(new Date(y,m,n)), games=visible.filter(g=>dayGamesFor(g,key)), deadlines=visible.filter(g=>g.deadline===key);
     const tiles=[...new Map([...games,...deadlines].map(g=>[g.id,g])).values()];
     const artwork=tiles.slice(0,3).map(g=>{
       const due=g.deadline===key;
-      return `<span class="date-art${g.cover?"":" no-cover"}" title="${esc(g.title)}${due?" · срок прохождения":""}">${img(g)}<span class="date-caption">${due?'<b aria-label="Срок прохождения">⚑</b> ':""}${esc(g.title)}</span></span>`;
+      return `<span class="date-art${g.cover?"":" no-cover"}" title="${esc(g.title)} · ${esc(g.platform)}${due?" · срок прохождения":""}">${img(g)}<span class="date-caption">${due?'<b aria-label="Срок прохождения">⚑</b> ':""}${esc(g.title)}</span></span>`;
     }).join("");
     cells+=`<button class="day${key===today?" today":""}" aria-label="${esc(fmt(key))}, игр: ${games.length}, сроков: ${deadlines.length}" data-action="day" data-arg="${key}"><span class="num">${n}${deadlines.length?' <b class="due" title="Срок прохождения">⚑</b>':""}</span>${tiles.length?`<span class="deck">${artwork}</span>`:""}${tiles.length>3?`<span class="more">+${tiles.length-3}</span>`:""}</button>`;
   }
   cells+='<div class="pad"></div>'.repeat(weeks*7-leading-length);
-  app.innerHTML=`<div class="calendar-head"><div><span class="calendar-label">Календарь · ${esc(state.username)}</span><h1>${esc(monthTitle())}</h1></div><div class="actions">${btn("‹","month","-1")}${btn("Сегодня","month","0")}${btn("›","month","1")}${owner()?btn("Поделиться","share","calendar"):""}</div></div><div class="week">${["Пн","Вт","Ср","Чт","Пт","Сб","Вс"].map(x=>`<div>${x}</div>`).join("")}</div><div class="month weeks-${weeks}">${cells}</div>`;
+  app.innerHTML=`<div class="calendar-head"><div><span class="calendar-label">Календарь · ${esc(state.username)}</span><h1>${esc(monthTitle())}</h1></div><div class="actions">${btn("‹","month","-1")}${btn("Сегодня","month","0")}${btn("›","month","1")}${owner()?btn("Поделиться","share","calendar"):""}</div></div>${calendarFilters()}<div class="week">${["Пн","Вт","Ср","Чт","Пт","Сб","Вс"].map(x=>`<div>${x}</div>`).join("")}</div><div class="month weeks-${weeks}">${cells}</div>`;
+  const choices=$(".calendar-choices");
+  choices.scrollLeft=scroll;
+  choices.onwheel=e=>{
+    if(!e.ctrlKey && !e.deltaX && choices.scrollWidth>choices.clientWidth)choices.scrollLeft+=e.deltaY;
+  };
   $('[data-action="month"][data-arg="-1"]').setAttribute("aria-label","Предыдущий месяц");
   $('[data-action="month"][data-arg="1"]').setAttribute("aria-label","Следующий месяц");
 }
 function day(key){
-  const games=state.games.filter(g=>g.deadline===key||dayGamesFor(g,key));
+  const visible=calendarGames(), games=visible.filter(g=>g.deadline===key||dayGamesFor(g,key));
   const row=g=>{const content=`<span class="day-thumb">${img(g,false)}</span><span>${esc(g.title)}<small>${platformLabel(g.platform)}${g.deadline===key?" · ⚑ Срок прохождения":""}</small></span>`;
     return owner()?`<button class="day-row" data-action="edit" data-arg="${g.id}">${content}</button>`:`<div class="day-row">${content}</div>`;
   };
-  open(fmt(key),`<div class="stack">${games.length?games.map(row).join(""):"<p>Свободный игровой день.</p>"}${owner()&&state.games.length?`<form id="schedule" class="stack" data-day="${key}"><label>Запланировать игру<select name="game">${state.games.map(g=>`<option value="${g.id}">${esc(g.title)} · ${esc(g.platform)}</option>`).join("")}</select></label><p class="error"></p><button class="primary">Добавить на этот день</button></form>`:""}</div>`);
+  open(fmt(key),`<div class="stack">${games.length?games.map(row).join(""):calendarSelection.size?"<p>На выбранных платформах день свободен.</p>":"<p>Свободный игровой день.</p>"}${owner()&&visible.length?`<form id="schedule" class="stack" data-day="${key}"><label>Запланировать игру<select name="game">${visible.map(g=>`<option value="${g.id}">${esc(g.title)} · ${esc(g.platform)}</option>`).join("")}</select></label><p class="error"></p><button class="primary">Добавить на этот день</button></form>`:""}</div>`);
 }
 document.addEventListener("error",event=>{if(event.target.tagName==="IMG")event.target.classList.add("missing");},true);
 document.addEventListener("input",e=>{
@@ -470,10 +498,17 @@ document.addEventListener("click",async e=>{
     case "steamUnlink":await api("steam/unlink",{});modal.close();await refresh();notice("Steam отключён");break;
     case "mailSettings":mailSettings();break;
     case "resend":await api("account/register",{email:pendingEmail});notice("Проверь почту");break;
-    case "logout":await api("account/logout",{});query=platform=queue="";view="library";authMode="login";await refresh();break;
+    case "logout":calendarSelection.clear();await api("account/logout",{});query=platform=queue="";view="library";authMode="login";await refresh();break;
     case "close":modal.close();break;
     case "view":view=arg;render();break;
-    case "month":month=arg==="0"?new Date():new Date(month.getFullYear(),month.getMonth()+Number(arg),1);calendar();break;
+    case "calendarFilter":{
+      if(!arg)calendarSelection.clear();
+      else if(!calendarSelection.delete(arg))calendarSelection.add(arg);
+      if(token)history.replaceState(null,"",location.pathname+calendarQuery());
+      calendar();
+      [...document.querySelectorAll('[data-action="calendarFilter"]')].find(b=>b.dataset.arg===arg)?.focus({preventScroll:true});
+      break;}
+    case "month":month=arg==="0"?new Date():new Date(month.getFullYear(),month.getMonth()+Number(arg),1);if(token)history.replaceState(null,"",location.pathname+calendarQuery());calendar();break;
     case "day":day(arg);break;
     case "add":add();break;
     case "manual":editor({title:$("#lookup")?.value||""});break;
@@ -492,6 +527,8 @@ document.addEventListener("click",async e=>{
     case "edition":{const f=target.form;f.platformEdited=true;$("#customPlatform").value="";setEdition(f,arg);break;}
     case "period":addPeriod();break;
     case "dropPeriod":target.closest(".period").remove();break;
+    case "namedShare":
+      await api("sharing",{scope:"calendar",enabled:true,named:arg==="on"});await refresh();await sharing("calendar");break;
     case "share":await sharing(arg);break;
     case "enable":case "disable":{
       const [scope,id]=arg.split(":");await api("sharing",{scope,game_id:Number(id)||null,enabled:action==="enable"});await refresh();await sharing(arg);break;}

@@ -30,6 +30,7 @@ class PlayPeriod(models.Model):
     end = models.DateField()
 
 class Share(models.Model):
+    named = models.BooleanField(default=False, db_default=False)
     owner = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
     scope = models.CharField(max_length=16)
     game = models.ForeignKey(Game, null=True, on_delete=models.CASCADE)

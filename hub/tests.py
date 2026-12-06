@@ -130,6 +130,36 @@ class ShelfTests(TestCase):
         self.post("sharing",{"scope":"calendar","enabled":False})
         self.assertEqual(guest.get(path+"preview.png?month=2027-01").status_code,404)
 
+    def test_named_calendar_filters_and_access(self):
+        for label, name in [("ПК", "Computer"), ("PS5 Pro", "Console"), ("Xbox", "Third")]:
+            self.post("games", {"title":name,"platform":label,"deadline":"2027-01-11","note":"Secret memo"})
+        config = {"scope":"calendar","enabled":True}
+        token = self.post("sharing", config).json()["token"]
+        paths = ["/player/calendar", "/player/calendar/preview.png", "/api/calendar/player/"]
+        guest = Client()
+        for path in paths:
+            self.assertEqual(guest.get(path).status_code,404)
+        self.post("sharing", {**config,"named":True})
+        query = "?month=2027-01&p=pc&p=ps5-pro"
+        page = guest.get(paths[0]+query)
+        for name in ["Computer", "Console", "player/calendar/preview.png"]:
+            self.assertContains(page,name)
+        for name in ["Third", "Secret memo", token]:
+            self.assertNotContains(page,name)
+        self.assertNotEqual(page["X-Calendar-Version"],guest.head(paths[0]+"?month=2027-01")["X-Calendar-Version"])
+        self.assertEqual(guest.get(paths[1]+query).status_code,200)
+        self.assertEqual(self.client.get(paths[2]).json()["mode"],"calendar")
+        self.assertNotContains(guest.get(paths[2]),"Secret memo")
+        self.assertEqual(guest.get("/visitor/calendar").status_code,404)
+        self.post("sharing", {**config,"named":False})
+        for path in paths:
+            self.assertEqual(guest.get(path).status_code,404)
+        self.assertEqual(guest.head(f"/s/{token}/").status_code,200)
+        self.post("sharing", {**config,"named":True})
+        self.post("sharing", {**config,"enabled":False})
+        self.assertEqual(guest.get(paths[0]).status_code,404)
+        self.assertEqual(guest.head(f"/s/{token}/").status_code,404)
+
     def test_catalog_and_private_collection(self):
         with patch("hub.editions.catalog_cards",return_value=[]), patch("hub.catalog.lookup",return_value=[{"title":"Example","platform":"PS5","release":"2027"}]):
             self.assertEqual(self.client.get("/api/catalog/?q=test").json()["results"][0]["release"],"2027")
