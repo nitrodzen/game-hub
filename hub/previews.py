@@ -12,7 +12,7 @@ from django.http import HttpResponse
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from django.views.decorators.http import require_safe
-from PIL import Image, ImageDraw, ImageFont, ImageOps
+from PIL import Image, ImageDraw, ImageEnhance, ImageFont, ImageOps
 
 from .models import CoverThumbnail, Game, Share
 from .planner import calendar_ranges
@@ -67,7 +67,10 @@ def snapshot(share, month, platforms=()):
         for start,end in spans:
             for n in range(start.day,end.day+1):
                 days.setdefault(n,set()).add(index)
-    return {"name":share.owner.username,"month":month.isoformat(),"titles":titles,"covers":covers,
+    today = timezone.localdate()
+    past_days = max(0, min((today - month).days, last.day))
+    return {"past_days":past_days, "today":today.day if month <= today <= last else None,
+            "name":share.owner.username,"month":month.isoformat(),"titles":titles,"covers":covers,
             "days":{n:sorted(values) for n,values in days.items()}, "thumbnails":thumbnails, "deadlines":sorted(deadlines)}
 
 
@@ -114,14 +117,20 @@ def png(data):
     used={ids[i] for entries in data["days"].values() for i in entries[:3] if i<len(ids) and ids[i]}
     art={pk:Image.open(io.BytesIO(raw)).convert("RGB") for pk,raw in
          CoverThumbnail.objects.filter(pk__in=used).values_list("pk","image")} if used else {}
+    w, h = 210, step - 8
+    hatch = Image.new("RGBA", (w, h))
+    strokes = ImageDraw.Draw(hatch)
+    for offset in range(-h, w, 24):
+        strokes.line((offset, h, offset+h, 0), fill=(225,232,244,56), width=3)
     for row,week in enumerate(weeks):
         for col,n in enumerate(week):
             if not n:continue
             x,y=38+col*219,174+row*step
-            w,h=210,step-8
+            is_today = n == data["today"]
             entries=data["days"].get(n,[])
             d.rounded_rectangle((x,y,x+w,y+h),radius=9,fill="#282e39")
             visible=entries[:3]
+            labels = []
             for j,index in enumerate(visible):
                 left=x+j*w//len(visible)
                 right=x+(j+1)*w//len(visible)-1
@@ -130,11 +139,22 @@ def png(data):
                     image.paste(ImageOps.fit(cover,(right-left+1,h)),(left,y))
                 else:
                     d.rectangle((left,y,right,y+h-1),fill=("#3a4548","#403e55","#52423b")[index%3])
+                labels.append((left, right, data["titles"][index]))
+            if n <= data["past_days"]:
+                cell = image.crop((x, y, x+w, y+h))
+                muted = ImageEnhance.Color(cell).enhance(.38)
+                image.paste(ImageEnhance.Brightness(muted).enhance(.60), (x, y))
+                image.paste(hatch, (x, y), hatch)
+            for left, right, title in labels:
                 d.rounded_rectangle((left+3,y+h-26,right-2,y+h-3),radius=4,fill="#181b22")
-                write(left+6,y+h-22,data["titles"][index],15,width=right-left-12)
-            if entries:
+                write(left+6,y+h-22,title,15,width=right-left-12)
+            if is_today:
+                d.rectangle((x, y, x+w-1, y+h-1), outline=COLORS[0], width=6)
+                d.rounded_rectangle((x+5, y+5, x+48, y+34), radius=5, fill=COLORS[0])
+            elif entries:
                 d.rounded_rectangle((x+4,y+4,x+45,y+32),radius=6,fill="#171b23")
-            write(x+9,y+8,str(n),20,COLORS[0] if entries else "#d2d7e1",True)
+            number_color = COLORS[0] if entries else "#d2d7e1"
+            write(x+9,y+8,str(n),20,"#18200d" if is_today else number_color,True)
             if n in data.get("deadlines",[]):
                 d.polygon([(x+w-26,y+4),(x+w-6,y+4),(x+w-6,y+30),(x+w-16,y+23),(x+w-26,y+30)],fill=COLORS[0])
             if len(entries)>3:

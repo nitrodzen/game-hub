@@ -416,7 +416,7 @@ async function sharing(arg){
     const version=response.headers.get("X-Calendar-Version");
     if(version)monthQuery+="&v="+encodeURIComponent(version);
   }
-  const url=base+(named&&isCalendar?calendarQuery():monthQuery);
+  const url=base+monthQuery;
   open("Поделиться · "+scopeName,`<div class="stack"><p>${info}</p><p class="muted">Просмотр по ссылке без регистрации. Личные заметки скрыты.</p>${options}${item?`${scope==="calendar"?`<img class="share-preview" alt="Превью календаря для мессенджеров" src="${esc(base+(named?"/":"")+"preview.png"+monthQuery)}">`:""}<label>Ссылка для просмотра<input readonly id="shareurl" value="${esc(url)}"></label><div class="actions">${btn("Скопировать","copy","","primary")}<a class="button" rel="noreferrer" target="_blank" href="${esc(url)}">Посмотреть</a>${btn(canName?"Закрыть доступ":"Отключить","disable",arg,"link danger")}</div>`:btn(canName?"Создать секретную ссылку":"Включить ссылку","enable",arg,canName?"quiet":"primary")}</div>`);
 }
 function dayGamesFor(g,key){return (g.automatic && g.automatic[0]<=key && (!g.automatic[1]||key<=g.automatic[1])) || g.periods?.some(([a,b])=>a<=key&&b>=key);}

@@ -1,5 +1,5 @@
 import io
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from email.utils import parseaddr
 import re
 from unittest.mock import patch
@@ -105,8 +105,9 @@ class ShelfTests(TestCase):
         self.assertEqual(self.post("account/forgot",{"email":"nobody@example.org"}).status_code,200)
         self.assertEqual(len(mail.outbox),1)
 
-    def test_social_preview_and_revocation(self):
-        card={"title":"Visible game","platform":"PC","deadline":"2027-01-11","note":"Hidden private note"}
+    @patch("hub.previews.timezone.localdate", return_value=date(2027,1,6))
+    def test_social_preview_and_revocation(self, localdate):
+        card={"title":"Visible game","platform":"PC","start_override":"2027-01-01","deadline":"2027-01-11","note":"Hidden private note"}
         saved=self.post("games",card).json()["game"]
         source="https://images.igdb.com/igdb/image/upload/t_cover_big/abc.jpg"
         Game.objects.filter(pk=saved["id"]).update(cover=source)
@@ -126,6 +127,19 @@ class ShelfTests(TestCase):
         with Image.open(io.BytesIO(pic.content)) as rendered:
             self.assertEqual(rendered.size,(1600,840))
             self.assertGreater(sum(n for n, rgb in rendered.getcolors(100000) if rgb==(240,17,110)),1000)
+        # Jan 5, 6 and 7 are adjacent cells in row two. Sample the same cover.
+        y = 174 + 644//5
+        with Image.open(io.BytesIO(pic.content)) as rendered:
+            yesterday = 38 + 219
+            today = yesterday + 219
+            tomorrow = today + 219
+            self.assertEqual(rendered.getpixel((today+90,y+2)), (213,248,108))
+            self.assertEqual(rendered.getpixel((tomorrow+90,y+2)), (240,17,110))
+            past_strip = rendered.crop((yesterday+60,y+49,yesterday+110,y+50))
+            self.assertEqual(len(past_strip.getcolors()), 2)
+            self.assertLess(max(rgb[0] for _,rgb in past_strip.getcolors()), 180)
+        localdate.return_value=date(2027,1,7)
+        self.assertNotEqual(page["X-Calendar-Version"],guest.head(path+"?month=2027-01")["X-Calendar-Version"])
         self.assertEqual(guest.head(path).status_code,200)
         self.post("sharing",{"scope":"calendar","enabled":False})
         self.assertEqual(guest.get(path+"preview.png?month=2027-01").status_code,404)

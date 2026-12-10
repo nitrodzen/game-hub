@@ -170,9 +170,14 @@ main:has(.month){width:min(97%,1800px);margin:0 auto;min-height:0;flex:1;display
 .day[aria-current="date"]::after{content:"";position:absolute;inset:0;z-index:2;border:4px solid var(--lime);pointer-events:none}
 .day[aria-current="date"] .num{align-self:flex-start;border-radius:4px;background:var(--lime);color:#18200d;padding:0 4px;font-weight:800}
 .day[aria-current="date"] .due{color:inherit}
-.month .day.past{background:#14161d}
+.month .day.past{
+  --past-hatch:repeating-linear-gradient(45deg,transparent 0 13px,rgba(225,232,244,.22) 13px 15px);
+  background:var(--past-hatch),#14161d;
+}
 .day.past .date-art{background:#29313b}
-.day.past .date-art img{filter:brightness(.73) saturate(.72)}
+.day.past .date-art img{filter:saturate(.38) brightness(.60)}
+.day.past .date-art::after{content:"";position:absolute;inset:0;background:var(--past-hatch);pointer-events:none}
+.day.past .date-caption{z-index:1}
 @media(max-width:600px),(max-height:550px){
   .day[aria-current="date"]::after{border-width:3px}
   .month .day[aria-current="date"]{padding:3px 4px}
