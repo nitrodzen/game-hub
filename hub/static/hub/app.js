@@ -436,8 +436,26 @@ function calendarFilters(){
     <div class="calendar-choices">${choices.map(p=>chip(p,"calendarFilter",p,calendarSelection.has(p))).join("")}
     ${absent.length?btn("Нет игр · сбросить","calendarFilter"):""}</div></div>`;
 }
+let calendarMidnightTimer;
+function markCalendarDays(){
+  clearTimeout(calendarMidnightTimer);
+  const cells=app.querySelectorAll(".month .day");
+  if(!cells.length)return;
+  const now=new Date(), today=dayKey(now);
+  for(const cell of cells){
+    const date=cell.dataset.arg;
+    cell.classList.toggle("past",date<today);
+    if(date===today)cell.setAttribute("aria-current","date");
+    else cell.removeAttribute("aria-current");
+  }
+  const midnight=new Date(now.getFullYear(),now.getMonth(),now.getDate()+1);
+  calendarMidnightTimer=setTimeout(markCalendarDays,midnight-now);
+}
+document.addEventListener("visibilitychange",()=>{
+  if(!document.hidden)markCalendarDays();
+});
 function calendar(){
-  const y=month.getFullYear(),m=month.getMonth(), first=new Date(y,m,1), length=new Date(y,m+1,0).getDate(), today=dayKey(new Date());
+  const y=month.getFullYear(),m=month.getMonth(), first=new Date(y,m,1), length=new Date(y,m+1,0).getDate();
   const visible=calendarGames(), scroll=$(".calendar-choices")?.scrollLeft||0;
   const leading=(first.getDay()+6)%7, weeks=Math.ceil((leading+length)/7);
   let cells='<div class="pad"></div>'.repeat(leading);
@@ -448,10 +466,11 @@ function calendar(){
       const due=g.deadline===key;
       return `<span class="date-art${g.cover?"":" no-cover"}" title="${esc(g.title)} · ${esc(g.platform)}${due?" · срок прохождения":""}">${img(g)}<span class="date-caption">${due?'<b aria-label="Срок прохождения">⚑</b> ':""}${esc(g.title)}</span></span>`;
     }).join("");
-    cells+=`<button class="day${key===today?" today":""}" aria-label="${esc(fmt(key))}, игр: ${games.length}, сроков: ${deadlines.length}" data-action="day" data-arg="${key}"><span class="num">${n}${deadlines.length?' <b class="due" title="Срок прохождения">⚑</b>':""}</span>${tiles.length?`<span class="deck">${artwork}</span>`:""}${tiles.length>3?`<span class="more">+${tiles.length-3}</span>`:""}</button>`;
+    cells+=`<button class="day" aria-label="${esc(fmt(key))}, игр: ${games.length}, сроков: ${deadlines.length}" data-action="day" data-arg="${key}"><span class="num">${n}${deadlines.length?' <b class="due" title="Срок прохождения">⚑</b>':""}</span>${tiles.length?`<span class="deck">${artwork}</span>`:""}${tiles.length>3?`<span class="more">+${tiles.length-3}</span>`:""}</button>`;
   }
   cells+='<div class="pad"></div>'.repeat(weeks*7-leading-length);
   app.innerHTML=`<div class="calendar-head"><div><span class="calendar-label">Календарь · ${esc(state.username)}</span><h1>${esc(monthTitle())}</h1></div><div class="actions">${btn("‹","month","-1")}${btn("Сегодня","month","0")}${btn("›","month","1")}</div></div>${calendarFilters()}<div class="week">${["Пн","Вт","Ср","Чт","Пт","Сб","Вс"].map(x=>`<div>${x}</div>`).join("")}</div><div class="month weeks-${weeks}">${cells}</div>`;
+  markCalendarDays();
   const choices=$(".calendar-choices");
   choices.scrollLeft=scroll;
   choices.onwheel=e=>{
