@@ -355,8 +355,11 @@ function playableQueue(games){
   const today=dayKey(new Date());
   return games.filter(g=>{
     if(laneOf(g)!=="waiting")return false;
-    const date=/^(\d{2})\.(\d{2})\.(\d{4})$/.exec(g.release);
-    return !date || `${date[3]}-${date[2]}-${date[1]}`<=today;
+    const release=(g.release||"").replace(/^Первый релиз\s*·\s*/i,"").trim();
+    const date=/^(\d{2})\.(\d{2})\.(\d{4})$/.exec(release);
+    if(date)return `${date[3]}-${date[2]}-${date[1]}`<=today;
+    if(/^\d{4}(-\d{2}(-\d{2})?)?$/.test(release))return release<=today;
+    return true;
   });
 }
 function chooseGame(previous){
