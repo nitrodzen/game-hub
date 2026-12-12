@@ -120,13 +120,25 @@ function profileEdit(kind){
     $("#profilePreview").innerHTML=profileLinks(e.target.value.trim().normalize("NFKC").toLowerCase()||"…");
   };
 }
+function navigation(){
+  if(owner()){
+    return Object.entries(pageNames).map(([key,title])=>
+      btn(title,"view",key,view===key?"active":"quiet")
+    ).join("");
+  }
+  if(!namedPage || state.pages?.length!==2)return "";
+  return Object.entries(pageNames).map(([key,title])=>{
+    const current=view===key?'class="button active" aria-current="page"':'class="button quiet"';
+    return `<a ${current} href="/${encodeURIComponent(state.username)}/${key}">${title}</a>`;
+  }).join("");
+}
 function render(){
   const account=$("#account");
   account.hideProfile?.();
   account.hideProfile=account.onpointerenter=account.onpointerleave=account.onkeydown=null;
   document.title=(state.mode==="guest"?"Игровая полка":(view==="calendar"?"Календарь":"Полка")+" · "+state.username)+" | Game Hub";
   app.setAttribute("aria-busy","false");
-  $("#nav").innerHTML=owner()?btn("Полка","view","library",view==="library"?"active":"quiet")+btn("Календарь","view","calendar",view==="calendar"?"active":"quiet"):"";
+  $("#nav").innerHTML=navigation();
   $("#account").innerHTML=owner()?accountMenu():token?'<a class="button" href="/">Мой Game Hub</a>':"";
   if(owner())setupAccountMenu();
   if(state.mode==="guest" || (resetParts && !token)){auth();return;}
@@ -156,16 +168,23 @@ function mailSettings(confirm=false){
   const fields=confirm?`<p>Код отправлен на ${esc(pendingEmail)}, если адрес свободен. Он действует 10 минут.</p>${codeField()}`:'<label>Почта для восстановления<input type="email" name="email" required autocomplete="email"></label><label>Текущий пароль<input type="password" name="password" required autocomplete="current-password"></label>';
   open("Привязать почту",`<form id="bindmail" data-confirm="${confirm}" class="stack">${fields}<p class="error" role="alert"></p><button class="primary">${confirm?"Подтвердить почту":"Получить код"}</button></form>`);
 }
-function sourceSummary(name,stats){
-  const bits=[name];
-  if(stats.minutes!=null)bits.push((stats.minutes/60).toLocaleString("ru",{maximumFractionDigits:1})+" ч");
-  if(stats.total>0&&stats.unlocked!=null)bits.push("Достижения "+stats.unlocked+"/"+stats.total);
-  return bits.join(" · ");
-}
 function gameStats(g){
   const sources={...(g.steam?{steam:g.steam}:{}),...g.services};
   const names={steam:"Steam",xbox:"Xbox",psn:"PlayStation"};
-  return Object.entries(sources).map(([id,stats])=>`<small class="muted">${esc(sourceSummary(names[id]||id,stats))}</small>`).join("");
+  return Object.entries(sources).map(([id,stats])=>{
+    const source=esc(names[id]||id);
+    const time=stats.minutes==null?"":" · "+(stats.minutes/60).toLocaleString("ru",{maximumFractionDigits:1})+" ч";
+    if(!stats.total || stats.unlocked==null)return `<small class="muted">${source}${time}</small>`;
+    const count=esc(stats.unlocked+"/"+stats.total);
+    const complete=stats.total===stats.unlocked;
+    return `<div class="game-stats${complete?" complete":""}">
+      <small>${source}${time}</small>
+      <small class="trophy" title="Достижения" aria-label="Достижения ${count}">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4h10v5c0 8-10 8-10 0ZM7 6H3q0 6 5 6m9-6h4q0 6-5 6m-4 3v5m-4 0h8"/></svg>${count}
+      </small>
+      <progress aria-label="Достижения · ${source}" value="${esc(stats.unlocked)}" max="${esc(stats.total)}"></progress>
+    </div>`;
+  }).join("");
 }
 function accountRow(name, icon, account, action, pending=false){
   const status=account ? (account.handle || "Подключён") : (pending ? "Ожидает подтверждения" : "Не подключён");
@@ -229,8 +248,41 @@ function shareCardButton(game){
     <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15V3m-4 4 4-4 4 4M7.5 10H5v11h14V10h-2.5"/></svg>
   </button>`;
 }
+function deadlineLabel(g){
+  if(!g.deadline)return "";
+  const start=g.automatic?.[0];
+  const range=(start?fmt(start)+" — ":"До ")+fmt(g.deadline);
+  const delta=(Date.parse(g.deadline)-Date.parse(dayKey(new Date())))/86400000;
+  const urgent=delta<=3 && ["playing","waiting"].includes(laneOf(g));
+  let label=range;
+  if(urgent){
+    const text=delta<0?"Срок прошёл":delta===0?"Сегодня":delta===1?"Завтра":"Через "+delta+" дня";
+    label=text+" · "+fmt(g.deadline);
+  }
+  const content=`<span aria-hidden="true">⚑</span> ${esc(label)}`;
+  const tone=urgent?(delta<0?"late":"soon"):"";
+  if(!owner())return `<small class="deadline ${tone}">${content}</small>`;
+  return `<button class="deadline ${tone}" data-action="jumpDeadline" data-arg="${g.id}"
+    title="${esc(range)} · Открыть в календаре">${content}</button>`;
+}
 function card(g){
-  return `<article class="game s${g.progress}" data-game="${g.id}" ${owner()?'draggable="true" tabindex="0" aria-description="Перетащи карточку или нажми Alt и стрелку для перемещения"':""}><div class="art"><span aria-hidden="true">✦</span>${img(g)}</div><div class="body"><div class="meta">${platformLabel(g.platform)}${visibleQueue(g)?`<span class="queue">${esc(visibleQueue(g))}</span>`:""}</div><h3>${esc(g.title)}</h3>${gameStats(g)}${g.release?`<small class="release">${esc(g.release)}</small>`:""}<div class="progress"><span>${labels[g.progress]}</span>${owner()?`<input type="range" min="0" max="3" step="1" value="${g.progress}" aria-label="Прогресс — ${esc(g.title)}" aria-valuetext="${labels[g.progress]}" data-slider="${g.id}">`:""}</div>${g.deadline?`<small class="muted">⚑ ${g.automatic?.[0]?fmt(g.automatic[0])+" — ":"До "}${fmt(g.deadline)}</small>`:""}<div class="actions">${btn(owner()?"Изменить":"Подробнее","edit",g.id)}${owner()?shareCardButton(g):""}</div></div></article>`;
+  const drag=owner()?'draggable="true" tabindex="0" aria-description="Перетащи карточку или нажми Alt и стрелку для перемещения"':"";
+  const tag=visibleQueue(g);
+  const release=/^\d/.test(g.release)?"Релиз · "+g.release:g.release;
+  const slider=owner()?`<input type="range" min="0" max="3" step="1" value="${g.progress}"
+    aria-label="Прогресс — ${esc(g.title)}" aria-valuetext="${labels[g.progress]}" data-slider="${g.id}">`:"";
+  return `<article class="game s${g.progress}" data-game="${g.id}" ${drag}>
+    <div class="art"><span aria-hidden="true">✦</span>${img(g)}</div>
+    <div class="body">
+      <div class="meta">${platformLabel(g.platform)}${tag&&tag!=="В очереди"?`<span class="queue">${esc(tag)}</span>`:""}</div>
+      <h3>${esc(g.title)}</h3>
+      ${g.release?`<small class="release">${esc(release)}</small>`:""}
+      ${gameStats(g)}
+      <div class="progress"><span>${labels[g.progress]}</span>${slider}</div>
+      ${deadlineLabel(g)}
+      <div class="actions">${btn(owner()?"Изменить":"Подробнее","edit",g.id)}${owner()?shareCardButton(g):""}</div>
+    </div>
+  </article>`;
 }
 const commonPlatforms=["ПК","ПК / VR","PS5","PS5 Pro","PS4","Xbox Series X|S","Xbox One","Switch","Switch 2","Steam Deck","macOS","Linux"];
 const families={"PS5 Pro":"PS5","ПК / VR":"ПК","Xbox Series":"Xbox Series X|S"};
@@ -260,12 +312,65 @@ function chip(label,action,value,selected){
   return `<button type="button" class="chip" data-action="${action}" data-arg="${esc(value)}" aria-pressed="${selected}">${platformLabel(label,["filterPlatform","calendarFilter"].includes(action)&&value==="")}</button>`;
 }
 function library(){
-  const solo=state.mode==="card",title=owner()?"Моя полка":solo?"Карточка игры":"Полка · "+state.username;
-  const platforms=owner()?state.platforms:uniq(state.games.map(g=>g.platform));
-  app.innerHTML=`<div class="heading"><div><h1>${esc(title)}</h1><p class="sub">${solo?esc(state.username):"Игр в коллекции · "+state.games.length}</p></div>${owner()?`<div class="actions">${btn("＋ Добавить игру","add","","primary")}</div>`:""}</div>
-  ${solo?"":`<div class="platformbar" aria-label="Фильтр по платформе">${chip("Все","filterPlatform","",!platform)}${platforms.map(p=>chip(p,"filterPlatform",p,p===platform)).join("")}${owner()?btn("Мои платформы","platformSettings","","link"):""}</div>
-  <div class="tools"><input type="search" id="search" aria-label="Поиск по полке" placeholder="Найти игру…" value="${esc(query)}"><select id="queue" aria-label="Очередь"><option value="">Вся очередь</option>${queues.map(q=>opt(q,queue)).join("")}</select></div>`}<div id="list"></div>`;
+  const solo=state.mode==="card";
+  const title=owner()?"Моя полка":solo?"Карточка игры":"Полка · "+state.username;
+  const platforms=uniq([...(state.platforms||[]),...state.games.map(g=>g.platform)]);
+  if(!platforms.includes(platform))platform="";
+  const filters=platforms.map(p=>chip(p,"filterPlatform",p,p===platform)).join("");
+  app.innerHTML=`<div class="heading shelf-heading">
+    <div><h1>${esc(title)}</h1><p class="sub">${solo?esc(state.username):"Игр в коллекции · "+state.games.length}</p></div>
+    <div class="actions">${solo?"":`<button id="shuffle" data-action="shuffle" hidden>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="4" fill="none" stroke="currentColor" stroke-width="2"/>
+      <circle cx="8" cy="8" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="16" cy="16" r="1.6"/></svg>Во что сыграть?</button>`}
+    ${owner()&&state.games.length?btn("＋ Добавить игру","add","","primary"):""}</div></div>
+    ${solo||!state.games.length?"":`<div class="shelf-tools">
+      <div class="platformbar" aria-label="Фильтр по платформе">
+        ${chip("Все","filterPlatform","",!platform)}${filters}
+        ${owner()?btn("Мои платформы","platformSettings","","link"):""}
+      </div>
+      <div class="tools">
+        <label class="shelf-search"><input type="search" id="search" aria-label="Поиск по полке" aria-keyshortcuts="/" placeholder="Найти игру…" value="${esc(query)}"><kbd>/</kbd></label>
+        <select id="queue" aria-label="Показать игры"><option value="">Вся очередь</option>
+          ${owner()?opt("На сегодня",queue):""}${queues.map(q=>opt(q,queue)).join("")}</select>
+      </div>
+    </div>`}
+    <div id="list"></div>`;
   renderList();
+  markCalendarDays();
+}
+function normalizeTitle(value){
+  return value.toLocaleLowerCase().replace(/ё/g,"е").replace(/[^\p{L}\p{N}]+/gu,"");
+}
+function filteredShelf(){
+  const text=normalizeTitle(query);
+  const today=dayKey(new Date());
+  return state.games.filter(g=>{
+    if(platform && g.platform!==platform)return false;
+    if(text && !normalizeTitle(g.title).includes(text))return false;
+    if(queue==="На сегодня")return g.deadline===today || dayGamesFor(g,today);
+    return !queue || visibleQueue(g)===queue;
+  });
+}
+function playableQueue(games){
+  const today=dayKey(new Date());
+  return games.filter(g=>{
+    if(laneOf(g)!=="waiting")return false;
+    const date=/^(\d{2})\.(\d{2})\.(\d{4})$/.exec(g.release);
+    return !date || `${date[3]}-${date[2]}-${date[1]}`<=today;
+  });
+}
+function chooseGame(previous){
+  const pool=playableQueue(filteredShelf());
+  const choices=pool.filter(g=>g.id!==previous);
+  if(!choices.length)return;
+  const pick=choices[Math.floor(Math.random()*choices.length)];
+  open("Во что сыграть?",`<div class="stack suggestion">
+    <div class="art"><span aria-hidden="true">✦</span>${img(pick,false)}</div>
+    <div aria-live="polite">${platformLabel(pick.platform)}<h2>${esc(pick.title)}</h2></div>
+    ${gameStats(pick)}${deadlineLabel(pick)}
+    <div class="actions">${btn("Открыть карточку","edit",pick.id,"primary")}
+      ${pool.length>1?btn("Ещё вариант","shuffle",pick.id):""}</div></div>`);
+  if(previous)inside.querySelector('[data-action="shuffle"]')?.focus();
 }
 const visibleQueue=g=>g.progress===0 || g.queue==="Отложена" ? g.queue : "";
 const sideLanes=["finished","paused"];
@@ -288,15 +393,41 @@ function toggleLane(lane){
   $(`[data-action="toggleLane"][data-arg="${lane}"]`).focus({preventScroll:true});
 }
 function renderList(){
-  const games=state.games.filter(g=>(!platform||g.platform===platform)&&(!queue||visibleQueue(g)===queue)&&g.title.toLocaleLowerCase().includes(query.toLocaleLowerCase()));
+  const games=filteredShelf();
   if(state.mode==="card"){ $("#list").innerHTML=games.map(card).join("");return; }
+  $("#shuffle").hidden=!playableQueue(games).length;
+  if(!state.games.length){
+    if(!owner()){
+      $("#list").innerHTML='<div class="shelf-empty">На полке пока нет игр.</div>';
+      return;
+    }
+    query=platform=queue="";
+    $("#list").innerHTML=`<div class="shelf-empty">
+      <h2>С какой игры начнём?</h2>
+      <div class="actions">${btn("Найти игру","add","","primary")}${btn("Из библиотеки Steam","steam")}</div>
+    </div>`;
+    return;
+  }
+  const searching=!!(query.trim()||queue);
+  if(!games.length && (searching||platform)){
+    const empty=queue==="На сегодня"&&!platform&&!query?"На сегодня игр в календаре нет":"Совпадений нет";
+    $("#list").innerHTML=`<div class="shelf-empty"><h2>${empty}</h2>${btn("Сбросить фильтры","resetShelf")}</div>`;
+    return;
+  }
   const {opened}=sidePreference();
   function section(key){
     const group=games.filter(g=>laneOf(g)===key);
-    const side=sideLanes.includes(key), collapsed=side&&!opened.has(key);
+    if(searching&&!group.length)return "";
+    const side=!searching&&sideLanes.includes(key), collapsed=side&&!opened.has(key);
     const label=`<span class="lane-name">${lanes[key]}</span><small>${group.length}</small>`;
     const heading=side?`<button type="button" class="lane-toggle" data-action="toggleLane" data-arg="${key}" aria-expanded="${!collapsed}" aria-controls="cards-${key}">${label}<span class="chevron" aria-hidden="true"></span></button>`:label;
     return `<section class="lane lane-${key}${side?" side-lane":""}${collapsed?" folded":""}" data-lane="${key}"><h2>${heading}</h2><div id="cards-${key}" class="lane-content" ${collapsed?"hidden":""}>${collapsed?"":group.length?`<div class="lane-cards">${group.map(card).join("")}</div>`:'<p class="lane-empty">Пока пусто</p>'}</div></section>`;
+  }
+  if(searching){
+    $("#list").innerHTML=`<div class="shelf-results">
+      <div class="result-count"><span role="status">Найдено · ${games.length}</span>${btn("Сбросить фильтры","resetShelf","","link")}</div>
+      ${["playing","waiting","finished","paused"].map(section).join("")}</div>`;
+    return;
   }
   $("#list").innerHTML=`<div class="board">${section("finished")}<div class="board-center">${section("playing")}${section("waiting")}</div>${section("paused")}</div>`;
 }
@@ -440,7 +571,7 @@ let calendarMidnightTimer;
 function markCalendarDays(){
   clearTimeout(calendarMidnightTimer);
   const cells=app.querySelectorAll(".month .day");
-  if(!cells.length)return;
+  if(!cells.length && !$("#search"))return;
   const now=new Date(), today=dayKey(now);
   for(const cell of cells){
     const date=cell.dataset.arg;
@@ -449,11 +580,41 @@ function markCalendarDays(){
     else cell.removeAttribute("aria-current");
   }
   const midnight=new Date(now.getFullYear(),now.getMonth(),now.getDate()+1);
-  calendarMidnightTimer=setTimeout(markCalendarDays,midnight-now);
+  calendarMidnightTimer=setTimeout(()=>{
+    if($("#search"))renderList();
+    markCalendarDays();
+  },midnight-now);
 }
 document.addEventListener("visibilitychange",()=>{
   if(!document.hidden)markCalendarDays();
 });
+function chooseMonth(year,focusDirection=0){
+  const games=calendarGames();
+  const names=new Intl.DateTimeFormat("ru",{month:"long"});
+  const yearButton=(step,label)=>`<button data-action="chooseYear" data-arg="${year+step}" data-step="${step}"
+    aria-label="${label}" ${year+step<1000||year+step>9999?"disabled":""}>${step<0?"‹":"›"}</button>`;
+  const months=Array.from({length:12},(_,i)=>{
+    const start=new Date(year,i,1);
+    const first=dayKey(start), last=dayKey(new Date(year,i+1,0));
+    const overlaps=([a,b])=>a<=last&&(!b||b>=first);
+    const count=games.filter(g=>(g.deadline>=first&&g.deadline<=last) ||
+      (g.automatic&&overlaps(g.automatic)) || g.periods?.some(overlaps)).length;
+    const selected=year===month.getFullYear()&&i===month.getMonth();
+    return `<button data-action="goMonth" data-arg="${first}" aria-pressed="${selected}">
+      ${names.format(start)}<small>${count?"Игр · "+count:"Свободно"}</small></button>`;
+  }).join("");
+  open("Выбрать месяц",`<div class="month-year">${yearButton(-1,"Предыдущий год")}
+    <strong aria-live="polite">${year}</strong>${yearButton(1,"Следующий год")}</div>
+    <div class="month-options">${months}</div>`);
+  const focus=focusDirection?inside.querySelector(`[data-arg="${year+focusDirection}"]`):inside.querySelector('[aria-pressed="true"]');
+  focus?.focus();
+}
+function showMonth(date){
+  if(date.getFullYear()<1000||date.getFullYear()>9999)return;
+  month=date;
+  if(token)history.replaceState(null,"",location.pathname+calendarQuery());
+  calendar();
+}
 function calendar(){
   const y=month.getFullYear(),m=month.getMonth(), first=new Date(y,m,1), length=new Date(y,m+1,0).getDate();
   const visible=calendarGames(), scroll=$(".calendar-choices")?.scrollLeft||0;
@@ -469,7 +630,7 @@ function calendar(){
     cells+=`<button class="day" aria-label="${esc(fmt(key))}, игр: ${games.length}, сроков: ${deadlines.length}" data-action="day" data-arg="${key}"><span class="num">${n}${deadlines.length?' <b class="due" title="Срок прохождения">⚑</b>':""}</span>${tiles.length?`<span class="deck">${artwork}</span>`:""}${tiles.length>3?`<span class="more">+${tiles.length-3}</span>`:""}</button>`;
   }
   cells+='<div class="pad"></div>'.repeat(weeks*7-leading-length);
-  app.innerHTML=`<div class="calendar-head"><div><span class="calendar-label">Календарь · ${esc(state.username)}</span><h1>${esc(monthTitle())}</h1></div><div class="actions">${btn("‹","month","-1")}${btn("Сегодня","month","0")}${btn("›","month","1")}</div></div>${calendarFilters()}<div class="week">${["Пн","Вт","Ср","Чт","Пт","Сб","Вс"].map(x=>`<div>${x}</div>`).join("")}</div><div class="month weeks-${weeks}">${cells}</div>`;
+  app.innerHTML=`<div class="calendar-head"><div><span class="calendar-label">Календарь · ${esc(state.username)}</span><h1><button class="month-title" data-action="chooseMonth" aria-haspopup="dialog" title="Выбрать месяц">${esc(monthTitle())}</button></h1></div><div class="actions">${btn("‹","month","-1")}${btn("Сегодня","month","0")}${btn("›","month","1")}</div></div>${calendarFilters()}<div class="week">${["Пн","Вт","Ср","Чт","Пт","Сб","Вс"].map(x=>`<div>${x}</div>`).join("")}</div><div class="month weeks-${weeks}">${cells}</div>`;
   markCalendarDays();
   const choices=$(".calendar-choices");
   choices.scrollLeft=scroll;
@@ -618,7 +779,21 @@ document.addEventListener("click",async e=>{
       calendar();
       [...document.querySelectorAll('[data-action="calendarFilter"]')].find(b=>b.dataset.arg===arg)?.focus({preventScroll:true});
       break;}
-    case "month":month=arg==="0"?new Date():new Date(month.getFullYear(),month.getMonth()+Number(arg),1);if(token)history.replaceState(null,"",location.pathname+calendarQuery());calendar();break;
+    case "chooseMonth":chooseMonth(month.getFullYear());break;
+    case "chooseYear":{
+      const year=Number(arg);
+      chooseMonth(year,Number(target.dataset.step));
+      break;
+    }
+    case "goMonth":
+      modal.close();
+      showMonth(new Date(arg+"T12:00:00"));
+      $(".month-title").focus({preventScroll:true});
+      break;
+    case "month":
+      showMonth(arg==="0"?new Date():new Date(month.getFullYear(),month.getMonth()+Number(arg),1));
+      if(e.detail===0)app.querySelector(`[data-action="month"][data-arg="${arg}"]`).focus({preventScroll:true});
+      break;
     case "day":day(arg);break;
     case "add":add();break;
     case "manual":editor({title:$("#lookup")?.value||""});break;
@@ -631,7 +806,28 @@ document.addEventListener("click",async e=>{
     case "autoStart":target.form.manualStart=false;refreshPlanStart(target.form);break;
     case "platformSettings":platformSettings();break;
     case "toggleLane":toggleLane(arg);break;
-    case "filterPlatform":platform=arg;library();break;
+    case "shuffle":chooseGame(Number(arg));break;
+    case "resetShelf":platform=query=queue="";library();$("#search").focus();break;
+    case "jumpDeadline":{
+      const selected=game();
+      month=new Date(selected.deadline+"T12:00:00");
+      if(calendarSelection.size)calendarSelection.add(selected.platform);
+      modal.close();
+      view="calendar";
+      render();
+      const cell=app.querySelector(`.day[data-arg="${selected.deadline}"]`);
+      cell?.focus({preventScroll:true});
+      day(selected.deadline);
+      break;
+    }
+    case "filterPlatform":{
+      platform=arg;
+      const scroll=target.parentElement.scrollLeft;
+      library();
+      $(".platformbar").scrollLeft=scroll;
+      if(e.detail===0)$(".platformbar [aria-pressed=true]").focus();
+      break;
+    }
     case "toggleOwned":target.setAttribute("aria-pressed",target.getAttribute("aria-pressed")!=="true");break;
     case "otherEdition":{const f=target.form;f.platformEdited=true;f.elements.platform.value=arg;editorPlatforms(f,{},f.info);$("#customPlatform").value="";setEdition(f,arg);break;}
     case "edition":{const f=target.form;f.platformEdited=true;$("#customPlatform").value="";setEdition(f,arg);break;}
@@ -733,6 +929,12 @@ document.addEventListener("touchend",e=>{
 document.addEventListener("touchcancel",endDrag);
 document.addEventListener("contextmenu",e=>{if(touchDrag||dragged)e.preventDefault();});
 document.addEventListener("keydown",e=>{
+  if(e.key==="/" && !modal.open && !e.ctrlKey && !e.metaKey && !e.altKey &&
+     !e.target.closest("input,textarea,select,[contenteditable]") && $("#search")){
+    e.preventDefault();
+    $("#search").select();
+    return;
+  }
   if(!e.altKey||!owner()||!e.target.matches("[data-game]")||!e.key.startsWith("Arrow"))return;
   const card=e.target,lane=card.closest("[data-lane]").dataset.lane;
   const keys=Object.keys(lanes);

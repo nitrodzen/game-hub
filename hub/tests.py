@@ -219,9 +219,12 @@ class ShelfTests(TestCase):
         self.assertEqual(guest.get("/player/library").status_code,404)
         self.post("sharing",{**config,"named":True})
         self.assertNotContains(guest.get("/player/library"),token)
+        self.assertCountEqual(guest.get("/api/library/player/").json()["pages"],["library","calendar"])
+        self.assertEqual(guest.get(f"/api/shared/{token}/").json()["pages"],[])
         self.assertEqual(guest.get("/api/library/player/").json()["mode"],"library")
         self.post("sharing",{**config,"named":False})
         self.assertEqual(guest.get("/api/library/player/").status_code,404)
+        self.assertEqual(guest.get("/api/calendar/player/").json()["pages"],["calendar"])
         self.assertEqual(guest.head(f"/s/{token}/").status_code,200)
         self.assertEqual(guest.get("/player/calendar").status_code,200)
 

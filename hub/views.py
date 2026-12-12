@@ -189,7 +189,11 @@ def state(request, token=None, username=None, scope="calendar"):
             games = games.filter(models_calendar_filter()).distinct()
         games = list(games.prefetch_related("periods"))
         windows = planner.calendar_ranges(games) if share.scope == "calendar" else {}
-        return {"mode":share.scope, "username":share.owner.username,
+        pages = []
+        if username:
+            pages = list(Share.objects.filter(owner=share.owner, named=True, game__isnull=True,
+                         scope__in=("calendar", "library")).values_list("scope", flat=True))
+        return {"mode":share.scope, "username":share.owner.username, "pages":pages,
                 "games":[game_data(g, share.scope, windows.get(g.pk), service_index) for g in games]}
     if not request.user.is_authenticated:
         return {"mode":"guest"}
